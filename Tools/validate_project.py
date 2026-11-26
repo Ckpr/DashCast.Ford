@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Validate the app/Live Activity target graph without requiring Xcode."""
+import json
+import pathlib
+import plistlib
+import re
+
+root = pathlib.Path(__file__).resolve().parents[1]
+source = (root / 'TDSCarKit.xcodeproj/project.pbxproj').read_text(encoding='utf-8')
+pattern = re.compile(r'\s+|//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|[{}=;(),]|[^\s{}=;(),"]+')
+tokens = []
+offset = 0
+while offset < len(source):
+    match = pattern.match(source, offset)
+    assert match, f'Invalid project syntax at {offset}'
+    token = match.group()
+    if not token.isspace() and not token.startswith(('//', '/*')):
+        tokens.append(token)
+    offset = match.end()
+
+position = 0
+
+
+def expect(token):
+    global position
+    assert tokens[position] == token, (tokens[position], token)
+    position += 1
+
+
+def value():
+    global position
+    token = tokens[position]
+    position += 1
+    if token == '{':
+        result = {}
+        while tokens[position] != '}':
+            key = value()
+            assert isinstance(key, str) and key not in result
+            expect('=')
+            result[key] = value()
+            expect(';')
+        expect('}')
+        return result
+    if token == '(':
+        result = []
+        while tokens[position] != ')':
+            result.append(value())
+            if tokens[position] != ')':
+                expect(',')
+        expect(')')
+        return result
+    assert token not in '}=;),'
+    return json.loads(token) if token.startswith('"') else token
+
+
+project = value()
+assert position == len(tokens)
+objects = project['objects']
+for identifier in re.findall(r'\b[A-F0-9]{24}\b', source):
+    assert identifier in objects, f'Unresolved project object {identifier}'
+targets = {obj['name']: obj for obj in objects.values() if obj.get('isa') == 'PBXNativeTarget'}
+app, widget = targets['TDSCarKit'], targets['TDSCarKitActivity']
+assert widget['productType'] == 'com.apple.product-type.app-extension'
+
+
+def source_paths(target):
+    result = set()
+    for phase_id in target['buildPhases']:
+        phase = objects[phase_id]
+        if phase['isa'] != 'PBXSourcesBuildPhase':
+            continue
+        for build_id in phase['files']:
+            path = objects[objects[build_id]['fileRef']]['path']
+            assert (root / path).is_file(), f'Missing source {path}'
+            assert not {'offline-mfi', 'demo-server', 'appfile'}.intersection(pathlib.Path(path).parts)
+            result.add(path)
+    return result
+
+
+app_sources, widget_sources = source_paths(app), source_paths(widget)
+shared = 'Shared/CarPlayActivityAttributes.swift'
+assert shared in app_sources and shared in widget_sources
+assert 'App/AppDelegate.swift' in app_sources
+assert 'Activity/CarPlayLiveActivity.swift' not in app_sources
+assert widget_sources == {shared, 'Activity/CarPlayLiveActivity.swift'}
+widget_id = next(key for key, obj in objects.items() if obj is widget)
+assert any(objects[dep]['target'] == widget_id for dep in app['dependencies'])
+assert any(phase.get('dstSubfolderSpec') == '13' and
+           any(objects[build]['fileRef'] == widget['productReference'] for build in phase['files'])
+           for phase in (objects[key] for key in app['buildPhases']) if phase['isa'] == 'PBXCopyFilesBuildPhase')
+info = plistlib.loads((root / 'App/Info.plist').read_bytes())
+widget_info = plistlib.loads((root / 'Activity/Info.plist').read_bytes())
+assert info['NSSupportsLiveActivities'] is True
+assert 'bluetooth-central' in info['UIBackgroundModes']
+assert widget_info['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.widgetkit-extension'
+for config in objects[widget['buildConfigurationList']]['buildConfigurations']:
+    settings = objects[config]['buildSettings']
+    assert settings['CURRENT_PROJECT_VERSION'] == info['CFBundleVersion']
+    assert settings['PRODUCT_BUNDLE_IDENTIFIER'] == 'local.tds.carkit.Activity'
+    assert settings['APPLICATION_EXTENSION_API_ONLY'] == 'YES'
+print('PASS: project syntax, source files, shared attributes, extension dependency/embedding, bundle version and Live Activity/BLE declarations')

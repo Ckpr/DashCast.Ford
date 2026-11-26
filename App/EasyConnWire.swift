@@ -1,0 +1,200 @@
+import Foundation
+import CoreFoundation
+
+/// 与 Windows 实验接收端共享的标准明文包格式；不包含官方 SDK 授权逻辑。
+enum EasyConnWire {
+    static let maxPayload = 4 * 1024 * 1024
+    enum Failure: Error, LocalizedError {
+        case invalid(String)
+        var errorDescription: String? { if case .invalid(let message) = self { return message }; return nil }
+    }
+    struct Packet { let command: UInt32; let body: Data }
+    struct BusinessObservation {
+        let message: String
+        let reply: UInt32?
+    }
+
+    /// 采集辅助消息，不执行按键；普通请求明确回复不支持，响应和单向事件不回包。
+    static func observeBusiness(_ packet: Packet) -> BusinessObservation {
+        let head = String(format: "cmd=0x%08X bytes=%d", packet.command, packet.body.count)
+        let reply: UInt32? = needsBusinessReply(packet.command) ? 0x80000010 : nil
+        if packet.command == 0x10350 {
+            guard let fields = buttonFields(packet.body) else {
+                return BusinessObservation(message: "按键采集 \(head)；code/type 缺失或不是有效整数，未执行。", reply: 0x80000020)
+            }
+            let name: String
+            switch fields.code {
+            case 4353: name = "焦点向后"
+            case 4354: name = "焦点向前"
+            case 4355: name = "焦点左"
+            case 4356: name = "焦点右"
+            case 4357: name = "焦点上"
+            case 4358: name = "焦点下"
+            case 4359: name = "确认"
+            case 4224: name = "返回"
+            case 4160: name = "播放"
+            case 4161: name = "下一首"
+            case 4162: name = "上一首"
+            case 4163: name = "暂停"
+            case 4167: name = "播放/暂停"
+            case 4176: name = "音量加"
+            case 4177: name = "音量减"
+            case 4128: name = "导航"
+            case 4144: name = "语音助手"
+            default: name = "未知功能"
+            }
+            let action: String
+            switch fields.type {
+            case 2: action = "单击"
+            case 3: action = "双击"
+            case 4: action = "长按"
+            default: action = "未知操作"
+            }
+            let code = String(format: "0x%08X", UInt32(bitPattern: fields.code))
+            return BusinessObservation(message: "按键采集 \(head) code=\(fields.code)(\(code)，SDK:\(name)) type=\(fields.type)(SDK:\(action))；原始事件已记录。", reply: reply)
+        }
+        if packet.command == 0x40010 {
+            guard packet.body.count == 10 else {
+                return BusinessObservation(message: "屏幕/按键采集 \(head)；不是标准 10 字节事件，未执行。", reply: reply)
+            }
+            let values = stride(from: 0, to: 10, by: 2).map { integer(packet.body, $0, 2) }
+            return BusinessObservation(message: "屏幕/按键采集 \(head) eventType=\(values[0]) x=\(values[1]) y=\(values[2]) slot=\(values[3]) keyCode=\(values[4])；仅采集未执行。", reply: reply)
+        }
+        let candidate = buttonFields(packet.body).map { " 候选按键 code=\($0.code) type=\($0.type)" } ?? ""
+        return BusinessObservation(message: "仪表业务采集 \(head)\(candidate)；\(reply == nil ? "响应或单向消息，不回包" : "未实现，返回不支持")。", reply: reply)
+    }
+
+    /// 只提取数值按键字段，不把其他业务数据写入日志。
+    private static func buttonFields(_ data: Data) -> (code: Int32, type: Int32)? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let code = jsonInteger(json["code"]), let type = jsonInteger(json["type"]) else { return nil }
+        return (code, type)
+    }
+    /// 学习仅接受明确的标准短按/长按，不把双击或未知屏幕事件猜作按键。
+    static func buttonEvent(_ packet: Packet) -> InstrumentButtonEvent? {
+        guard packet.command == 0x10350, let fields = buttonFields(packet.body) else { return nil }
+        return InstrumentButtonEvent(code: fields.code, type: fields.type)
+    }
+    private static func jsonInteger(_ value: Any?) -> Int32? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue >= Double(Int32.min), number.doubleValue <= Double(Int32.max),
+              number.doubleValue.rounded() == number.doubleValue else { return nil }
+        return number.int32Value
+    }
+    static func needsBusinessReply(_ command: UInt32) -> Bool {
+        guard command & 0x80000001 == 0, command & 0xFF000000 != 0x60000000 else { return false }
+        return ![UInt32(262160), 196656, 196640, 196672, 66224, 17170464, 17170480, 1610612816, 17367072].contains(command)
+    }
+    static func integer(_ bytes: Data, _ offset: Int, _ count: Int = 4) -> UInt32 {
+        (0..<count).reduce(UInt32(0)) { $0 | UInt32(bytes[bytes.startIndex + offset + $1]) << ($1 * 8) }
+    }
+    static func little(_ value: UInt32, count: Int = 4) -> Data {
+        Data((0..<count).map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) })
+    }
+    static func business(_ command: UInt32, _ body: Data = Data()) -> Data {
+        let size = UInt32(body.count + 16)
+        return little(command) + little(size) + little(command ^ size) + little(0) + body
+    }
+    static func control(_ command: UInt32, _ body: Data = Data()) -> Data {
+        little(command, count: 2) + little(UInt32(body.count), count: 2) + little(0) + body
+    }
+    /// 增量解析，不将 TCP 的一次接收视为一个完整业务包。
+    static func next(_ buffer: inout Data, business: Bool) throws -> Packet? {
+        let header = business ? 16 : 8
+        guard buffer.count >= header else { return nil }
+        let command = integer(buffer, 0, business ? 4 : 2)
+        let size: Int
+        if business {
+            let total = integer(buffer, 4)
+            guard total >= 16, total <= UInt32(maxPayload + 16),
+                  integer(buffer, 8) == command ^ total, integer(buffer, 12) == 0 else {
+                throw Failure.invalid("亿连业务包头校验失败")
+            }
+            size = Int(total) - 16
+        } else {
+            guard integer(buffer, 4) == 0 else { throw Failure.invalid("不支持扩展或加密投屏头") }
+            size = Int(integer(buffer, 2, 2))
+        }
+        guard buffer.count >= header + size else { return nil }
+        let body = Data(buffer.dropFirst(header).prefix(size))
+        buffer = Data(buffer.dropFirst(header + size))
+        return Packet(command: command, body: body)
+    }
+    struct Capture {
+        let width: Int
+        let height: Int
+        let encoder: Int
+        let framesPerSecond: Int
+        /// 协议单位为 bit/s；转发已有 CarPlay 码流时不据此重新编码。
+        let bitrate: Int
+        init(_ data: Data) throws {
+            guard data.count == 32 else { throw Failure.invalid("仅支持 32 字节普通视频配置") }
+            width = Int(integer(data, 0, 2)); height = Int(integer(data, 2, 2))
+            encoder = Int(integer(data, 8))
+            framesPerSecond = Int(integer(data, 4))
+            bitrate = Int(integer(data, 20))
+            guard (16...2048).contains(width), (16...2048).contains(height),
+                  encoder == 2, (0...60).contains(framesPerSecond),
+                  (0...100_000_000).contains(bitrate),
+                  integer(data, 12) == 0, integer(data, 24) == 0, integer(data, 28) == 0 else {
+                throw Failure.invalid("仅支持 H.264 主显示普通拉帧，尺寸 16–2048、帧率 0–60、码率 0–100 Mbps")
+            }
+        }
+        var reply: Data { EasyConnWire.little(UInt32(encoder)) + EasyConnWire.little(UInt32(width), count: 2) + EasyConnWire.little(UInt32(height), count: 2) }
+    }
+}
+
+/// 二维码仅携带参数，不向其中的 HTTP URL 请求网页或发送视频。
+struct EasyConnInvitation {
+    let host: String
+    let ssid: String
+    let password: String
+    let name: String
+    static func ipv4(_ value: String) throws -> String {
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy({ $0.isASCII && $0.isNumber }) && UInt8($0) != nil }),
+              let first = UInt8(parts[0]), first > 0, first != 127, first < 224,
+              value != "255.255.255.255" else { throw EasyConnWire.Failure.invalid("请输入仪表所在网络的有效 IPv4 地址") }
+        return parts.map { String(UInt8($0)!) }.joined(separator: ".")
+    }
+    init(payload: String) throws {
+        let raw = Array(payload.utf8)
+        for index in raw.indices where raw[index] == 37 {
+            guard index + 2 < raw.count, raw[(index + 1)...(index + 2)].allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else {
+                throw EasyConnWire.Failure.invalid("二维码百分号编码无效")
+            }
+        }
+        guard payload.utf8.count <= 4096, let components = URLComponents(string: payload),
+              ["http", "https"].contains(components.scheme ?? ""), components.user == nil,
+              components.password == nil, components.port == nil, components.fragment == nil,
+              let query = components.percentEncodedQuery else { throw EasyConnWire.Failure.invalid("不是受支持的仪表连接二维码") }
+        let official = ["www.carbit.com.cn", "carbit.com.cn"].contains(components.host?.lowercased() ?? "")
+            && components.path.hasPrefix("/downsdk/") && components.path.hasSuffix("/_sdk")
+        let legacy = components.scheme == "http" && components.path == "/connect" && (try? Self.ipv4(components.host ?? "")) != nil
+        guard official || legacy else { throw EasyConnWire.Failure.invalid("不是受支持的仪表连接二维码") }
+        var fields: [String: String] = [:]
+        for item in query.split(separator: "&", omittingEmptySubsequences: false) {
+            let pair = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pair.count == 2,
+                  let name = String(pair[0]).replacingOccurrences(of: "+", with: " ").removingPercentEncoding,
+                  let value = String(pair[1]).replacingOccurrences(of: "+", with: " ").removingPercentEncoding,
+                  fields[name] == nil else { throw EasyConnWire.Failure.invalid("二维码参数重复或编码无效") }
+            fields[name] = value
+        }
+        let action = fields["action"] ?? ""
+        let supportedAction = action == "wifi" || (official && (Int(action).map { $0 > 0 && ($0 & 8) != 0 } ?? false))
+        guard supportedAction, let network = fields["ssid"],
+              let secret = fields["pwd"], !network.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              network.utf8.count <= 32, !network.contains("\0"),
+              secret.isEmpty || ((8...63).contains(secret.utf8.count) && secret.utf8.allSatisfy({ (32...126).contains($0) })) else {
+            throw EasyConnWire.Failure.invalid("二维码缺少有效 Wi-Fi 或电脑参数")
+        }
+        let address = fields["ip"] ?? ""
+        if address.isEmpty { host = "" } else { host = try Self.ipv4(address) }
+        if legacy && !host.isEmpty {
+            guard try Self.ipv4(components.host ?? "") == host else { throw EasyConnWire.Failure.invalid("二维码主机与 ip 参数不一致") }
+        }
+        name = fields["name"] ?? ""
+        ssid = network; password = secret
+    }
+}

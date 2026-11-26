@@ -1,0 +1,156 @@
+import Foundation
+
+/// 验证分辨率保存、扫码保留，以及实际 CarPlay 显示配置。
+enum InstrumentSettingsSmoke {
+    static func run() throws {
+        let defaults = UserDefaults.standard
+        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "autoConnectInstrument", "autoStartCarPlay", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName"]
+        let previous = keys.map { ($0, defaults.object(forKey: $0)) }
+        defer {
+            for (key, value) in previous {
+                if let value { defaults.set(value, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
+        }
+        defaults.removeObject(forKey: "carPlayResolution")
+        defaults.removeObject(forKey: "liveActivityBLEKeepAlive")
+        defaults.removeObject(forKey: "silentAudioKeepAlive")
+        defaults.removeObject(forKey: "autoConnectInstrument")
+        defaults.removeObject(forKey: "autoStartCarPlay")
+        defaults.removeObject(forKey: "squareCarPlay")
+        precondition(!InstrumentSettings.preferences().squareCarPlay)
+        precondition(!InstrumentSettings.preferences().autoConnectInstrument && !InstrumentSettings.preferences().autoStartCarPlay)
+        defaults.set(true, forKey: "speakerAudio") // 旧版声音偏好不再开启虚拟 CarPlay 音频。
+        precondition(!InstrumentSettings.preferences().liveActivityKeepAlive && InstrumentSettings.preferences().silentAudioKeepAlive)
+        precondition(InstrumentSettings.empty.silentAudioKeepAlive)
+        defaults.set(false, forKey: "silentAudioKeepAlive")
+        precondition(!InstrumentSettings.preferences().silentAudioKeepAlive, "explicit opt-out must survive reload")
+        defaults.set(true, forKey: "silentAudioKeepAlive")
+        precondition(InstrumentSettings.preferences().silentAudioKeepAlive)
+        precondition(InstrumentSettings.preferences().resolution == .hd)
+        defaults.set("invalid", forKey: "carPlayResolution")
+        precondition(InstrumentSettings.preferences().resolution == .hd)
+        let invitation = try EasyConnInvitation(payload: "http://192.168.70.72/connect?action=wifi&ssid=Test&pwd=&ip=192.168.70.72")
+        let carQR = try EasyConnInvitation(payload: "http://www.carbit.com.cn/downsdk/767/768/_sdk?modelid=66660798&action=9&ssid=DIRECT-go-Test&pwd=12345678&name=HJ-Sync-Test")
+        var previousNetwork = InstrumentSettings.empty.applying(invitation)
+        previousNetwork.autoConnectInstrument = true; previousNetwork.autoStartCarPlay = true
+        let discoveredNetwork = try previousNetwork.applying(carQR).validated(requireInstrument: true)
+        precondition(discoveredNetwork.host.isEmpty && discoveredNetwork.discoverInstrument && discoveredNetwork.canConnect)
+        precondition(discoveredNetwork.autoConnectInstrument && discoveredNetwork.autoStartCarPlay)
+        // 偏好保存测试不写真实网络密码到测试机器钥匙串。
+        var preferenceOnly = discoveredNetwork; preferenceOnly.ssid = ""; preferenceOnly.password = ""
+        _ = try preferenceOnly.save()
+        precondition(InstrumentSettings.preferences().host.isEmpty && InstrumentSettings.preferences().discoverInstrument)
+        precondition(InstrumentSettings.preferences().instrumentName == "HJ-Sync-Test")
+        precondition(!discoveredNetwork.applying(invitation).discoverInstrument, "explicit QR IP must bypass discovery")
+        print("PASS: no-IP QR clears stale IP, persists discovery and preserves auto-connect settings")
+        defaults.removeObject(forKey: "wifiChannel")
+        precondition(InstrumentSettings.preferences().wifiChannel == 36)
+        for invalid in [-1, 0, 197, 999] {
+            defaults.set(invalid, forKey: "wifiChannel")
+            precondition(InstrumentSettings.preferences().wifiChannel == 36)
+        }
+        for channel in [UInt8(1), 6, 36, 149, 196] {
+            var value = InstrumentSettings.empty
+            value.wifiChannel = channel; _ = try value.save()
+            precondition(InstrumentSettings.preferences().wifiChannel == channel)
+            precondition(value.applying(invitation).wifiChannel == channel)
+        }
+        var invalidChannel = InstrumentSettings.empty; invalidChannel.wifiChannel = 0
+        precondition((try? invalidChannel.validated(requireInstrument: false)) == nil)
+        print("PASS: Wi-Fi channel defaults, validation, persistence and QR preservation")
+        for square in [false, true] {
+            var value = InstrumentSettings.empty; value.squareCarPlay = square; _ = try value.save()
+            precondition(InstrumentSettings.preferences().squareCarPlay == square)
+            precondition(value.applying(invitation).squareCarPlay == square)
+            var config = ReceiverConfiguration(address: "127.0.0.1", ssid: "", password: "", deviceID: "02:00:00:00:00:01")
+            config.squareCarPlay = square
+            let info = CarPlayInfo.build(config)
+            let display = (info["displays"] as! [[String: Any]])[0]
+            let area = (display["viewAreas"] as! [[String: Any]])[0]
+            precondition((display["cornerMasks"] as? Bool == true) == square)
+            precondition((area["safeArea"] == nil) == square, "corner masks and safeArea must never be declared together")
+            _ = try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
+        }
+        print("PASS: square CarPlay defaults, persistence, QR preservation and mutually exclusive corner-mask/safe-area declarations")
+        precondition(!InstrumentSettings.empty.canConnect)
+        var complete = InstrumentSettings.empty.applying(invitation)
+        precondition(complete.canConnect, "configured open Wi-Fi and IPv4 must permit connection")
+        complete.passwordIsKnown = false
+        precondition(!complete.canConnect, "unknown credentials must not auto-connect")
+        complete.passwordIsKnown = true; complete.host = ""
+        precondition(!complete.canConnect, "missing IPv4 must not auto-connect")
+        complete.host = "invalid"
+        precondition(!complete.canConnect, "invalid IPv4 must not auto-connect")
+        complete.host = invitation.host; complete.ssid = ""
+        precondition(!complete.canConnect, "missing Wi-Fi name must not auto-connect")
+        for connect in [false, true] {
+            for start in [false, true] {
+                var value = InstrumentSettings.empty
+                value.autoConnectInstrument = connect; value.autoStartCarPlay = start
+                _ = try value.save()
+                let restored = InstrumentSettings.preferences()
+                precondition(restored.autoConnectInstrument == connect && restored.autoStartCarPlay == start)
+                let scanned = restored.applying(invitation)
+                precondition(scanned.autoConnectInstrument == connect && scanned.autoStartCarPlay == start)
+            }
+        }
+        print("PASS: auto-connect defaults/persistence/QR preservation and complete network configuration requirements")
+        var learned = InstrumentSettings.empty
+        let event = InstrumentButtonEvent(code: 4357, type: 4)!
+        learned.buttonBindings.learn(event, as: .left)
+        _ = try learned.save()
+        precondition(InstrumentSettings.preferences().buttonBindings.action(for: event) == .left)
+        precondition(learned.applying(invitation).buttonBindings.action(for: event) == .left)
+        for live in [false, true] {
+            for silent in [false, true] {
+                var settings = InstrumentSettings.empty
+                settings.liveActivityKeepAlive = live; settings.silentAudioKeepAlive = silent
+                _ = try settings.save()
+                let restored = InstrumentSettings.preferences()
+                precondition(restored.liveActivityKeepAlive == live && restored.silentAudioKeepAlive == silent)
+                precondition(restored.allowsBackgroundConnection == (live || silent))
+                let scanned = restored.applying(invitation)
+                precondition(scanned.liveActivityKeepAlive == live && scanned.silentAudioKeepAlive == silent)
+            }
+        }
+        let iconsURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App/CarPlayIcons")
+        for resolution in InstrumentSettings.Resolution.allCases {
+            var settings = InstrumentSettings.empty
+            settings.resolution = resolution
+            _ = try settings.save()
+            precondition(InstrumentSettings.preferences().resolution == resolution)
+            precondition(settings.applying(invitation).resolution == resolution)
+            var config = ReceiverConfiguration(address: "127.0.0.1", ssid: "", password: "", deviceID: "02:00:00:00:00:01")
+            config.width = settings.resolution.dimensions.width
+            config.height = settings.resolution.dimensions.height
+            precondition(config.name == "MotoCar")
+            precondition(!config.audioEnabled)
+            let info = CarPlayInfo.build(config, iconDirectory: iconsURL)
+            precondition(info["audioFormats"] == nil && info["audioLatencies"] == nil)
+            let resources = (info["modes"] as! [String: Any])["resources"] as! [[String: Any]]
+            precondition(resources.count == 1 && resources[0]["resourceID"] as? Int == 1)
+            precondition((info["features"] as! NSNumber).uint64Value == CarPlayInfo.features(audio: false))
+            precondition(info["name"] as? String == "MotoCar")
+            precondition(info["oemIconLabel"] as? String == "仪表投屏" && info["oemIconVisible"] as? Bool == true)
+            let icons = info["oemIcons"] as! [[String: Any]]
+            precondition(icons.count == 3)
+            for icon in icons {
+                let png = icon["imageData"] as! Data
+                precondition(png.starts(with: [137,80,78,71,13,10,26,10]) && icon["prerendered"] as? Bool == true)
+            }
+            _ = try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
+            let devices = info["hidDevices"] as! [[String: Any]]
+            precondition(devices.contains { $0["uuid"] as? String == CarPlayMusicControl.hidID && $0["hidDescriptor"] as? Data == CarPlayMusicControl.descriptor })
+            precondition(devices.contains { $0["uuid"] as? String == CarPlayNavigationControl.hidID && $0["hidDescriptor"] as? Data == CarPlayNavigationControl.descriptor })
+            precondition(devices.contains { $0["uuid"] as? String == CarPlayButtonControl.phoneHID && $0["hidDescriptor"] as? Data == CarPlayButtonControl.phoneDescriptor })
+            let display = (info["displays"] as! [[String: Any]])[0]
+            precondition(display["features"] as? Int == 10)
+            precondition(display["widthPixels"] as? Int == config.width)
+            precondition(display["heightPixels"] as? Int == config.height)
+            let area = (display["viewAreas"] as! [[String: Any]])[0]
+            precondition(area["widthPixels"] as? Int == config.width && area["heightPixels"] as? Int == config.height)
+        }
+        print("PASS: keep-alive defaults/persistence/QR preservation, video-only audio capability and all resolution presets")
+    }
+}

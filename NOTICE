@@ -1,0 +1,36 @@
+DashCast.Haojue — 仪表投屏
+
+Project lineage
+--------------
+This is an independently maintained derivative of tds-car-kit:
+https://github.com/thomasdye12/tds-car-kit
+
+Migration baseline: shaoqilan/tds-car-kit, commit
+764ff9aa6a8af7064be4c39c7241481757068798 (version 1.0.0, build 36).
+https://github.com/shaoqilan/tds-car-kit/tree/764ff9aa6a8af7064be4c39c7241481757068798
+
+Modifications maintained here include the native iPhone instrument projection UI,
+EasyConn interoperability, QR/network discovery, learned handlebar controls,
+local media-volume controls, background options, file-based identity loading,
+diagnostics and unsigned iOS build automation.
+
+License and attribution
+-----------------------
+This combined project continues to be distributed under GPL-3.0-or-later.
+The complete GNU GPL version 3 text is preserved verbatim in LICENSE.
+Original copyright, SPDX and source-attribution notices remain in their files.
+Copyright in upstream work remains with the respective upstream authors.
+New contributions remain with their respective contributors.
+See THIRD_PARTY_NOTICES.txt and ThirdParty/BigInt-LICENSE.md for components
+and their separate notices. This repository does not claim exclusive ownership
+of the upstream project or its third-party components.
+
+Independence and credentials
+----------------------------
+This is a community interoperability experiment. It is not an official product
+of Apple, Haojue or Carbit, is not endorsed by those companies, and does not claim
+Apple/MFi certification or compatibility with every instrument or iOS release.
+Product names and trademarks belong to their respective owners.
+Accessory certificates, private keys, provisioning profiles and user credentials
+are not distributed with this repository or its public build artifacts.
+The source-code license does not grant rights to redistribute such materials.

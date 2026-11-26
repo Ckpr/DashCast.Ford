@@ -1,0 +1,80 @@
+import UIKit
+
+/// 首页仅展示本机 CarPlay、仪表连接与预留入口。
+final class CarPlayDashboardView: UIView {
+    let start = UIButton(type: .system), instrument = UIButton(type: .system), scan = UIButton(type: .system)
+    let more = DashboardTile(title: "更多应用", symbol: "square.grid.2x2", color: .systemGreen)
+    let settings = DashboardTile(title: "设置", symbol: "gearshape", color: .systemPurple)
+    let preview = UIView()
+    let placeholder = CarPlayPlaceholderView()
+    let expand = UIButton(type: .system)
+    let pictureInPicture = UIButton(type: .system)
+    private let gradient = CAGradientLayer()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        overrideUserInterfaceStyle = .light
+        backgroundColor = UIColor(red: 0.81, green: 0.9, blue: 0.98, alpha: 1)
+        gradient.colors = [UIColor(red: 0.78, green: 0.89, blue: 0.98, alpha: 1).cgColor,
+            UIColor(red: 0.83, green: 0.92, blue: 0.99, alpha: 1).cgColor, UIColor(red: 0.92, green: 0.94, blue: 0.95, alpha: 1).cgColor]
+        gradient.locations = [0, 0.65, 1]; layer.insertSublayer(gradient, at: 0)
+        let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false; scroll.alwaysBounceVertical = true; addSubview(scroll)
+        let stack = UIStackView(); stack.axis = .vertical; stack.spacing = 18; stack.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(stack)
+        NSLayoutConstraint.activate([scroll.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20), stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -30),
+            stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor), stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)])
+        let title = UILabel(); title.text = "仪表投屏"; title.font = .systemFont(ofSize: 30, weight: .semibold)
+        title.textColor = UIColor(red: 0.11, green: 0.19, blue: 0.24, alpha: 1)
+        scan.setImage(UIImage(systemName: "qrcode.viewfinder", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28)), for: .normal)
+        scan.tintColor = title.textColor; scan.accessibilityLabel = "扫码连接仪表"
+        scan.widthAnchor.constraint(equalToConstant: 48).isActive = true; scan.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        let header = UIStackView(arrangedSubviews: [title, UIView(), scan]); header.alignment = .center; stack.addArrangedSubview(header); stack.setCustomSpacing(28, after: header)
+        for (button, text) in [(start, "开启CarPlay"), (instrument, "连接仪表")] {
+            var style = UIButton.Configuration.filled(); style.title = text; style.cornerStyle = .capsule
+            style.baseForegroundColor = UIColor(red: 0.13, green: 0.20, blue: 0.24, alpha: 1); style.baseBackgroundColor = .white.withAlphaComponent(0.87)
+            style.contentInsets = .init(top: 16, leading: 6, bottom: 16, trailing: 6)
+            style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in var result = attributes; result.font = .systemFont(ofSize: 16, weight: .medium); return result }
+            button.configuration = style
+        }
+        let actions = UIStackView(arrangedSubviews: [instrument, start]); actions.spacing = 14; actions.distribution = .fillEqually; stack.addArrangedSubview(actions)
+        preview.backgroundColor = UIColor.white.withAlphaComponent(0.55); preview.layer.cornerRadius = 24; preview.clipsToBounds = true
+        preview.heightAnchor.constraint(equalTo: preview.widthAnchor, multiplier: 9.0 / 16).isActive = true; stack.addArrangedSubview(preview)
+        placeholder.translatesAutoresizingMaskIntoConstraints = false; preview.addSubview(placeholder)
+        NSLayoutConstraint.activate([placeholder.leadingAnchor.constraint(equalTo: preview.leadingAnchor),
+            placeholder.trailingAnchor.constraint(equalTo: preview.trailingAnchor),
+            placeholder.topAnchor.constraint(equalTo: preview.topAnchor), placeholder.bottomAnchor.constraint(equalTo: preview.bottomAnchor)])
+        expand.setImage(UIImage(systemName: "arrow.up.left.and.arrow.down.right"), for: .normal); expand.accessibilityLabel = "横屏全屏显示 CarPlay"
+        expand.tintColor = .white; expand.backgroundColor = UIColor.black.withAlphaComponent(0.35); expand.layer.cornerRadius = 14
+        expand.translatesAutoresizingMaskIntoConstraints = false; expand.isHidden = true; preview.addSubview(expand)
+        NSLayoutConstraint.activate([expand.topAnchor.constraint(equalTo: preview.topAnchor, constant: 8), expand.trailingAnchor.constraint(equalTo: preview.trailingAnchor, constant: -8),
+            expand.widthAnchor.constraint(equalToConstant: 44), expand.heightAnchor.constraint(equalToConstant: 44)])
+        pictureInPicture.setImage(UIImage(systemName: "pip.enter"), for: .normal)
+        pictureInPicture.accessibilityLabel = "开启画中画"
+        pictureInPicture.tintColor = .white; pictureInPicture.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        pictureInPicture.layer.cornerRadius = 14; pictureInPicture.translatesAutoresizingMaskIntoConstraints = false
+        pictureInPicture.isHidden = true; preview.addSubview(pictureInPicture)
+        NSLayoutConstraint.activate([pictureInPicture.bottomAnchor.constraint(equalTo: preview.bottomAnchor, constant: -8),
+            pictureInPicture.trailingAnchor.constraint(equalTo: expand.trailingAnchor),
+            pictureInPicture.widthAnchor.constraint(equalToConstant: 44), pictureInPicture.heightAnchor.constraint(equalToConstant: 44)])
+        let tiles = UIStackView(arrangedSubviews: [more, settings]); tiles.spacing = 14; tiles.distribution = .fillEqually; stack.addArrangedSubview(tiles)
+
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() { super.layoutSubviews(); gradient.frame = bounds }
+}
+
+final class DashboardTile: UIButton {
+    private let gradient = CAGradientLayer()
+    init(title: String, symbol: String, color: UIColor) {
+        super.init(frame: .zero); layer.cornerRadius = 24; clipsToBounds = true; accessibilityLabel = title
+        gradient.colors = [UIColor.white.withAlphaComponent(0.94).cgColor, color.withAlphaComponent(0.13).cgColor]
+        gradient.startPoint = CGPoint(x: 0, y: 1); gradient.endPoint = CGPoint(x: 1, y: 0); layer.insertSublayer(gradient, at: 0)
+        let label = UILabel(); label.text = title; label.font = .systemFont(ofSize: 22, weight: .semibold); label.translatesAutoresizingMaskIntoConstraints = false
+        let icon = UIImageView(image: UIImage(systemName: symbol)); icon.tintColor = color.withAlphaComponent(0.7); icon.contentMode = .scaleAspectFit; icon.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label); addSubview(icon)
+        NSLayoutConstraint.activate([heightAnchor.constraint(equalToConstant: 116), label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18), label.topAnchor.constraint(equalTo: topAnchor, constant: 20),
+            icon.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20), icon.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16), icon.widthAnchor.constraint(equalToConstant: 36), icon.heightAnchor.constraint(equalToConstant: 36)])
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() { super.layoutSubviews(); gradient.frame = bounds }
+}

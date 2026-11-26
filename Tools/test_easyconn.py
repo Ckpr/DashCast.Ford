@@ -1,0 +1,165 @@
+"""Exercise the actual Swift sender over TCP using the Windows receiver's wire layout."""
+import json
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+root = Path(sys.argv[2])
+route = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+route.connect(('192.0.2.1', 9))  # selects local interface without sending a datagram
+host = route.getsockname()[0]
+route.close()
+listener = socket.socket()
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind((host, 10930))
+listener.listen()
+listener.settimeout(20)
+process = subprocess.Popen([sys.argv[1], host, str(root / 'command')])
+connections = []
+def exact(s, n):
+    assert 0 <= n <= 4 * 1024 * 1024
+    data = bytearray()
+    while len(data) < n:
+        part = s.recv(n - len(data))
+        if not part:
+            raise EOFError('truncated packet')
+        data.extend(part)
+    return bytes(data)
+def business(command, body=b''):
+    n = len(body) + 16
+    return struct.pack('<4I', command, n, command ^ n, 0) + body
+def read_business(s):
+    command, n, check, reserved = struct.unpack('<4I', exact(s, 16))
+    assert n >= 16 and check == command ^ n and reserved == 0
+    return command, exact(s, n - 16)
+def request(s, command, body=b'', fragmented=False):
+    data = business(command, body)
+    if fragmented:
+        for part in data:
+            s.sendall(bytes([part]))
+    else:
+        s.sendall(data)
+    response, result = read_business(s)
+    assert response == command + 1
+    return result
+def control(s, command, body=b''):
+    s.sendall(struct.pack('<HHI', command, len(body), 0) + body)
+    response, n, reserved = struct.unpack('<HHI', exact(s, 8))
+    assert response == command + 1 and reserved == 0
+    return exact(s, n)
+def connect(port):
+    s = socket.create_connection((host, port), timeout=8)
+    s.settimeout(8)
+    connections.append(s)
+    return s
+def invitation():
+    s, _ = listener.accept()
+    with s:
+        s.settimeout(5)
+        command, body = read_business(s)
+        assert command == 0x70000010 and json.loads(body)['phoneType'] == 'iPhone'
+        s.sendall(business(0x70000011, b'{"status":true}'))
+def close_all():
+    for s in connections:
+        s.close()
+    connections.clear()
+try:
+    for run in range(2):
+        if run:
+            time.sleep(.5)
+            (root / 'command').write_text('restart')
+        invitation()
+        forward = connect(10922)
+        request(forward, 0x10000, fragmented=True)
+        info = request(forward, 0x10010, b'{"HUID":"DOTNET-RECEIVER-DEMO"}')
+        device = json.loads(info)
+        assert device['phoneType'] == 'iPhone' and device['token'] == 0
+        assert device.get('phoneOs') != 'iOS', 'TDS uses standard ports, not official RV ports'
+        reverse = connect(10922)
+        request(reverse, 0x20000)
+        control_stream = connect(10921)
+        assert len(control(control_stream, 48)) == 8
+        config = bytearray(32)
+        struct.pack_into('<HH', config, 0, 1280 if run else 800, 720 if run else 480)
+        struct.pack_into('<I', config, 4, 30 if run else 0)
+        struct.pack_into('<I', config, 8, 2)
+        struct.pack_into('<HHI', config, 16, 40, 60000, 4_000_000 if run else 2000)
+        actual = control(control_stream, 16, config)
+        assert struct.unpack('<IHH', actual) == (2, 64, 64)
+        print(f'PASS: cycle {run + 1}: capture quality accepted; reply preserves actual source dimensions, standard ports and raw payload')
+        control(control_stream, 112)
+        data = connect(10920)
+        # 按键仅采集；未支持的请求明确拒绝，但必须保留当前视频和心跳会话。
+        for command, payload, expected in [
+            (0x10350, b'{"code":4359,"type":2}', 0x10351),
+            (0x10350, b'{"code":4359,"type":4}', 0x10351),
+            (0x10350, b'{"code":true,"type":2}', 0x80000020),
+            (0x105F0, b'{"code":99,"type":2}', 0x80000010),
+        ]:
+            forward.sendall(business(command, payload))
+            response, result = read_business(forward)
+            assert response == expected
+            if expected == 0x80000020:
+                assert json.loads(result)['errCode'] == -2147483647
+        for command, payload in [(0x40010, bytes(10)), (0x10351, b''), (0x80000010, b'')]:
+            forward.sendall(business(command, payload))
+        request(forward, 0x70000000)  # no extra replies to one-way/response/error packets
+        print('PASS: button capture, bad JSON, unknown commands and one-way input preserve video connection and heartbeat')
+        # 源画面已在连接仪表之前产生，此时没有任何新帧，IDR 请求也不会制造新帧。
+        # 首次拉取必须直接取得完整可解码的现有画面，不能依赖后续滑动或动画。
+        data.sendall(struct.pack('<HHI', 114, 0, 0))
+        startup = exact(data, struct.unpack('<I', exact(data, 4))[0])
+        assert startup, 'Static CarPlay source did not supply its first frame to a late receiver'
+        startup_path = root / f'startup-{run}.h264'
+        startup_path.write_bytes(startup)
+        subprocess.run([sys.argv[1], '--decode', str(startup_path)], check=True, timeout=20)
+        print(f'PASS: cycle {run + 1}: cached placeholder first pull decoded without a CarPlay source')
+        data.sendall(struct.pack('<HHI', 114, 0, 0))
+        assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Placeholder must only be sent once'
+
+        (root / 'command').write_text('animate')
+        frames = 0
+        deadline = time.monotonic() + 8
+        while frames < 3:
+            assert time.monotonic() < deadline
+            data.sendall(struct.pack('<HHI', 114, 0, 0))
+            frame = exact(data, struct.unpack('<I', exact(data, 4))[0])
+            if frame:
+                assert frame.startswith(b'\x00\x00\x00\x01')
+                types = [nal[0] & 31 for nal in frame.split(b'\x00\x00\x00\x01') if nal]
+                assert 7 in types and 8 in types and 5 in types
+                frames += 1
+                (root / 'received.h264').write_bytes(frame)
+            time.sleep(.1)
+        (root / 'command').write_text('idle')
+        time.sleep(.5)
+        data.sendall(struct.pack('<HHI', 114, 0, 0))
+        idle = exact(data, struct.unpack('<I', exact(data, 4))[0])
+        assert idle == startup, 'Stopping the source must replace stale frames with the cached placeholder'
+        data.sendall(struct.pack('<HHI', 114, 0, 0))
+        assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Idle frame was repeated'
+        print(f'PASS: cycle {run + 1}: placeholder -> live keyframes -> single placeholder on the same connection')
+        request(forward, 0x70000000)
+        reverse.settimeout(6)
+        command, body = read_business(reverse)
+        assert command == 0x70000000 and body == b''
+        reverse.sendall(business(0x70000001))
+        print(f'PASS: cycle {run + 1}: invitation, two business streams, control, H264 SPS/PPS/IDR, pull frames, both heartbeat directions')
+        if run == 0:
+            # Invalid checksum must end the session and release every listener.
+            forward.sendall(struct.pack('<4I', 1, 16, 0, 0))
+            assert data.recv(1) == b''
+        close_all()
+    print('PASS: malformed request disconnect, cleanup and explicit restart/reconnect')
+    subprocess.run([sys.argv[1], '--decode', str(root / 'received.h264')], check=True, timeout=20)
+finally:
+    close_all()
+    listener.close()
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()

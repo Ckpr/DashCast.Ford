@@ -1,0 +1,209 @@
+import Foundation
+import AVFoundation
+import VideoToolbox
+
+private final class FrameResult {
+    let signal = DispatchSemaphore(value: 0)
+    var sample: CMSampleBuffer?
+}
+@main
+enum EasyConnSmoke {
+    static var timer: DispatchSourceTimer?
+    static let sender = EasyConnSender()
+    static func main() throws {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--decode" {
+            try decodeTransportedFrame(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])))
+            return
+        }
+        try checkDiagnostics()
+        let business = EasyConnWire.business(0x70000010, Data("{\"phoneType\":\"iPhone\"}".utf8))
+        var buffer = Data()
+        for (index, byte) in business.enumerated() {
+            buffer.append(byte)
+            let packet = try EasyConnWire.next(&buffer, business: true)
+            precondition((packet != nil) == (index == business.count - 1))
+            if let packet { precondition(packet.command == 0x70000010) }
+        }
+        buffer = EasyConnWire.control(48) + EasyConnWire.control(112)
+        let first = try EasyConnWire.next(&buffer, business: false), second = try EasyConnWire.next(&buffer, business: false)
+        precondition(first?.command == 48 && second?.command == 112)
+        func rejects(_ action: () throws -> Void) {
+            do { try action(); fatalError("Invalid input accepted") } catch { }
+        }
+        var invalid = business; invalid[8] ^= 1
+        rejects { _ = try EasyConnWire.next(&invalid, business: true) }
+        var tooLarge = EasyConnWire.little(1) + EasyConnWire.little(UInt32.max) + EasyConnWire.little(UInt32.max ^ 1) + EasyConnWire.little(0)
+        rejects { _ = try EasyConnWire.next(&tooLarge, business: true) }
+        let qr = try EasyConnInvitation(payload: "http://192.168.137.1/connect?action=wifi&ssid=%E4%B8%AD%E6%96%87%20%2B%26&pwd=abc%2B%26%20%3D12&ip=192.168.137.1")
+        precondition(qr.ssid == "中文 +&" && qr.password == "abc+& =12")
+        let form = try EasyConnInvitation(payload: "http://192.168.137.1/connect?action=wifi&ssid=a+b&pwd=&ip=192.168.137.1")
+        precondition(form.ssid == "a b" && form.password.isEmpty)
+        for value in ["127.0.0.1", "0.0.0.0", "224.1.2.3", "1.2.3.999", "1.2.3"] { rejects { _ = try EasyConnInvitation.ipv4(value) } }
+        rejects { _ = try EasyConnInvitation(payload: "http://192.168.137.1/connect?action=wifi&ssid=x&pwd=&ip=192.168.137.1&ip=192.168.137.2") }
+        rejects { _ = try EasyConnInvitation(payload: "http://192.168.137.1/connect?action=wifi&ssid=%XX&pwd=&ip=192.168.137.1") }
+        let jpeg = EasyConnWire.little(800, count: 2) + EasyConnWire.little(480, count: 2) + EasyConnWire.little(0) + EasyConnWire.little(1) + Data(count: 20)
+        rejects { _ = try EasyConnWire.Capture(jpeg) }
+        let config = EasyConnWire.little(800, count: 2) + EasyConnWire.little(480, count: 2) + EasyConnWire.little(0) + EasyConnWire.little(2) + Data(count: 20)
+        let capture = try EasyConnWire.Capture(config)
+        precondition(capture.encoder == 2 && capture.framesPerSecond == 0 && capture.bitrate == 0)
+        var hd = EasyConnWire.little(1280, count: 2) + EasyConnWire.little(720, count: 2)
+        hd.append(EasyConnWire.little(30) + EasyConnWire.little(2) + EasyConnWire.little(0))
+        hd.append(EasyConnWire.little(40, count: 2) + EasyConnWire.little(60000, count: 2))
+        hd.append(EasyConnWire.little(4_000_000) + Data(count: 8))
+        let hdCapture = try EasyConnWire.Capture(hd)
+        precondition(hdCapture.width == 1280 && hdCapture.height == 720 && hdCapture.framesPerSecond == 30 && hdCapture.bitrate == 4_000_000)
+        var badFPS = hd; badFPS.replaceSubrange(4..<8, with: EasyConnWire.little(61))
+        rejects { _ = try EasyConnWire.Capture(badFPS) }
+        var badBitrate = hd; badBitrate.replaceSubrange(20..<24, with: EasyConnWire.little(UInt32.max))
+        rejects { _ = try EasyConnWire.Capture(badBitrate) }
+        rejects { _ = try EasyConnWire.Capture(Data(config.prefix(31))) }
+        print("PASS: fragmented/coalesced packets, malformed lengths, QR Unicode/special characters/duplicates and H264-only negotiation")
+        print("PASS: legacy zero quality fields and 720p / 30 fps / 4 Mbps capture; invalid FPS and bitrate rejected")
+
+        let frame = FrameResult(); var compression: VTCompressionSession?
+        precondition(VTCompressionSessionCreate(allocator: kCFAllocatorDefault, width: 64, height: 64, codecType: kCMVideoCodecType_H264,
+            encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: { ref, _, status, _, sample in
+                let frame = Unmanaged<FrameResult>.fromOpaque(ref!).takeUnretainedValue()
+                if status == noErr { frame.sample = sample }; frame.signal.signal()
+            }, refcon: Unmanaged.passUnretained(frame).toOpaque(), compressionSessionOut: &compression) == noErr)
+        let encoder = compression!
+        VTSessionSetProperty(encoder, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        VTSessionSetProperty(encoder, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+        precondition(VTCompressionSessionPrepareToEncodeFrames(encoder) == noErr)
+        var pixels: CVPixelBuffer?
+        precondition(CVPixelBufferCreate(kCFAllocatorDefault, 64, 64, kCVPixelFormatType_32BGRA, nil, &pixels) == kCVReturnSuccess)
+        CVPixelBufferLockBaseAddress(pixels!, []); memset(CVPixelBufferGetBaseAddress(pixels!), 128, CVPixelBufferGetBytesPerRow(pixels!) * 64); CVPixelBufferUnlockBaseAddress(pixels!, [])
+        precondition(VTCompressionSessionEncodeFrame(encoder, imageBuffer: pixels!, presentationTimeStamp: .zero, duration: CMTime(value: 1, timescale: 30), frameProperties: nil, sourceFrameRefcon: nil, infoFlagsOut: nil) == noErr)
+        VTCompressionSessionCompleteFrames(encoder, untilPresentationTimeStamp: .invalid)
+        precondition(frame.signal.wait(timeout: .now() + 10) == .success)
+        let sample = frame.sample!
+        let annex = try EasyConnSender.annexB(sample, keyframe: true)
+        precondition(annex.starts(with: [0,0,0,1]))
+        precondition(annex[4] & 31 == 7)
+        precondition(annex.suffix(6) == Data([0, 0, 0, 1, 0x09, 0xf0]), "streaming decoder must see an AU boundary before another picture arrives")
+        precondition(annex.count > CMBlockBufferGetDataLength(CMSampleBufferGetDataBuffer(sample)!))
+        VTCompressionSessionInvalidate(encoder)
+        print("PASS: VideoToolbox compressed H264 sample converted to Annex B with SPS/PPS")
+        let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 64 * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(red: 0.2, green: 0.7, blue: 0.9, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        let placeholder = try PlaceholderVideoFrame.encode(context.makeImage()!)
+        let placeholderBytes = try EasyConnSender.annexB(placeholder, keyframe: true)
+        precondition(placeholderBytes != annex)
+        try decodeTransportedFrame(placeholderBytes)
+        for (width, height) in [(1280,720),(1024,600),(800,480),(800,400),(640,480)] {
+            let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.setFillColor(CGColor(gray: 0.9, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            let idle = try PlaceholderVideoFrame.encode(context.makeImage()!)
+            let dimensions = CMVideoFormatDescriptionGetDimensions(CMSampleBufferGetFormatDescription(idle)!)
+            precondition(dimensions.width == Int32(width) && dimensions.height == Int32(height))
+            _ = try EasyConnSender.annexB(idle, keyframe: true)
+        }
+        print("PASS: single placeholder H264 keyframe decodes; all configured video sizes preserve their dimensions")
+        if CommandLine.arguments.count < 3 { return }
+        let commandPath = CommandLine.arguments[2]
+        sender.onLog = { print($0) }
+        var produceFrames = false
+        // 先产生一张真实压缩帧，再保持静止；协商请求本身不产生新帧。
+        sender.onNeedsKeyframe = { if produceFrames { sender.enqueue(sample, keyframe: true) } }
+        sender.enqueuePlaceholder(placeholder)
+        sender.start(host: CommandLine.arguments[1])
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.1, repeating: .milliseconds(100))
+        timer.setEventHandler {
+            if let command = try? String(contentsOfFile: commandPath, encoding: .utf8) {
+                try? FileManager.default.removeItem(atPath: commandPath)
+                if command == "restart" { produceFrames = false; sender.start(host: CommandLine.arguments[1]) }
+                if command == "stop" { sender.stop() }
+                if command == "idle" { produceFrames = false; sender.enqueuePlaceholder(placeholder) }
+                if command == "animate" { produceFrames = true }
+            }
+            if produceFrames { sender.enqueue(sample, keyframe: true) }
+        }
+        self.timer = timer; timer.resume(); dispatchMain()
+    }
+    /// 验证按键采集边界及超过旧界面条数限制的并发文件写入。
+    private static func checkDiagnostics() throws {
+        let body = Data(#"{"code":4359,"type":4,"extra":"do-not-log-this"}"#.utf8)
+        let button = EasyConnWire.observeBusiness(.init(command: 0x10350, body: body))
+        precondition(button.reply == 0x80000010 && button.message.contains("4359") && button.message.contains("长按"))
+        precondition(!button.message.contains("do-not-log-this"))
+        precondition(EasyConnWire.buttonEvent(.init(command: 0x10350, body: body)) == InstrumentButtonEvent(code: 4359, type: 4))
+        precondition(EasyConnWire.buttonEvent(.init(command: 0x10350, body: Data(#"{"code":4357,"type":3}"#.utf8))) == nil)
+        for invalid in [#"{"code":true,"type":2}"#, #"{"code":1.5,"type":2}"#, #"{"code":2147483648,"type":2}"#, #"{"code":4359}"#, "not-json"] {
+            precondition(EasyConnWire.observeBusiness(.init(command: 0x10350, body: Data(invalid.utf8))).reply == 0x80000020)
+            precondition(EasyConnWire.buttonEvent(.init(command: 0x10350, body: Data(invalid.utf8))) == nil)
+        }
+        let event = EasyConnWire.observeBusiness(.init(command: 0x40010, body: Data(count: 10)))
+        precondition(event.reply == nil && event.message.contains("keyCode=0"))
+        for command: UInt32 in [0x10351, 0x80000010, 0x60000020] {
+            precondition(EasyConnWire.observeBusiness(.init(command: command, body: Data())).reply == nil)
+        }
+        precondition(EasyConnWire.observeBusiness(.init(command: 0x105F0, body: Data())).reply == 0x80000010)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tds-log-smoke-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fileLog = DiagnosticFileLog(directory: folder)
+        for index in 0..<1000 { fileLog.append("中文按键记录-\(index)") }
+        DispatchQueue.concurrentPerform(iterations: 100) { fileLog.append("并发记录-\($0)") }
+        let text = try String(contentsOf: fileLog.fileURL, encoding: .utf8)
+        precondition(text.contains("中文按键记录-0\n") && text.contains("中文按键记录-999\n"))
+        precondition(text.split(separator: "\n").count == 1101)
+        let another = DiagnosticFileLog(directory: folder); another.append("新会话")
+        precondition(another.fileURL != fileLog.fileURL && FileManager.default.fileExists(atPath: fileLog.fileURL.path))
+        print("PASS: button collection validation, private-field omission, one-way/reply suppression and UTF-8 file logs beyond UI limits with concurrent writes")
+    }
+    /// 独立解码 TCP 实际收回的 Annex B 帧，验证 SPS/PPS 与 AVCC 转换后的位流。
+    static func decodeTransportedFrame(_ data: Data) throws {
+        let marker = Data([0, 0, 0, 1])
+        var units: [Data] = []; var offset = 0
+        while offset < data.count {
+            guard data.subdata(in: offset..<min(offset + 4, data.count)) == marker else { fatalError("Missing Annex B marker") }
+            let begin = offset + 4
+            let end = data.range(of: marker, in: begin..<data.count)?.lowerBound ?? data.count
+            units.append(data.subdata(in: begin..<end)); offset = end
+        }
+        let sps = units.first { $0.first! & 31 == 7 }!, pps = units.first { $0.first! & 31 == 8 }!
+        var format: CMVideoFormatDescription?
+        let status = sps.withUnsafeBytes { s in pps.withUnsafeBytes { p in
+            CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: kCFAllocatorDefault, parameterSetCount: 2,
+                parameterSetPointers: [s.bindMemory(to: UInt8.self).baseAddress!, p.bindMemory(to: UInt8.self).baseAddress!],
+                parameterSetSizes: [sps.count, pps.count], nalUnitHeaderLength: 4, formatDescriptionOut: &format)
+        } }
+        precondition(status == noErr)
+        var avcc = Data()
+        // 一个拉帧包可以合并多个 AU；独立解码检查取其中首个 IDR，不把多张图塞进一个 CMSampleBuffer。
+        let picture = units.first { $0.first! & 31 == 5 }!
+        for unit in [picture] {
+            let n = UInt32(unit.count)
+            avcc.append(Data([UInt8(truncatingIfNeeded: n >> 24), UInt8(truncatingIfNeeded: n >> 16), UInt8(truncatingIfNeeded: n >> 8), UInt8(truncatingIfNeeded: n)]))
+            avcc.append(unit)
+        }
+        var block: CMBlockBuffer?
+        precondition(CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: avcc.count,
+            blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: avcc.count, flags: 0, blockBufferOut: &block) == noErr)
+        precondition(avcc.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block!, offsetIntoDestination: 0, dataLength: avcc.count) } == noErr)
+        var sample: CMSampleBuffer?; var size = avcc.count
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30), presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        precondition(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
+            sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample) == noErr)
+        var decoder: VTDecompressionSession?
+        precondition(VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: format!, decoderSpecification: nil,
+            imageBufferAttributes: nil, outputCallback: nil, decompressionSessionOut: &decoder) == noErr)
+        var decoded = false; var callbackStatus: OSStatus = 1
+        let completed = DispatchSemaphore(value: 0)
+        let result = VTDecompressionSessionDecodeFrame(decoder!, sampleBuffer: sample!, flags: [], infoFlagsOut: nil) { status, _, pixels, _, _ in
+            callbackStatus = status
+            if status == noErr, let pixels { decoded = CVPixelBufferGetWidth(pixels) == 64 && CVPixelBufferGetHeight(pixels) == 64 }
+            completed.signal()
+        }
+        VTDecompressionSessionFinishDelayedFrames(decoder!)
+        VTDecompressionSessionWaitForAsynchronousFrames(decoder!)
+        let delivered = completed.wait(timeout: .now() + 5)
+        precondition(result == noErr && delivered == .success && decoded, "TCP H264 frame did not decode: result=\(result), callback=\(callbackStatus)")
+        VTDecompressionSessionInvalidate(decoder!)
+        print("PASS: actual TCP Annex B payload decoded by VideoToolbox into a 64x64 video frame")
+    }
+}
