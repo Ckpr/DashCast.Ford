@@ -30,3 +30,8 @@ xcrun swiftc -swift-version 5 -parse-as-library \
   "$project_root/App/InstrumentDiscovery.swift" "$project_root/Tools/InstrumentDiscoverySmoke.swift" \
   -o "$work_dir/instrument-discovery-test"
 "$work_dir/instrument-discovery-test"
+
+xcrun swiftc -swift-version 5 -parse-as-library \
+  "$project_root/App/DashCastAutomation.swift" "$project_root/Tools/DashCastAutomationSmoke.swift" \
+  -o "$work_dir/automation-test"
+"$work_dir/automation-test"

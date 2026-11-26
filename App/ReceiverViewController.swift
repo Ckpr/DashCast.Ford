@@ -2,7 +2,7 @@ import UIKit
 import AVFoundation
 
 /// 本机 CarPlay 与仪表 H.264 投屏控制台，不提供外部接收或 iPad 发送模式。
-final class ReceiverViewController: UIViewController {
+final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     /// 每个应用进程只消费一次启动动作，恢复前台或重新展示首页均不重试。
     private static var handledAppLaunch = false
     private let receiver = NativeReceiver()
@@ -18,6 +18,7 @@ final class ReceiverViewController: UIViewController {
     private var settings = InstrumentSettings.empty
     private var identity: AccessoryIdentity?
     private var running = false, displayedVideo = false
+    private var carPlayControlConnected = false
     private var instrumentState = EasyConnSender.ConnectionState.disconnected
     private var lastVideoTime = TimeInterval(0)
     private var videoCount: UInt64 = 0
@@ -94,7 +95,11 @@ final class ReceiverViewController: UIViewController {
     private func wireSessions() {
         receiver.onLog = { [weak self] in self?.log($0) }
         receiver.onFailure = { [weak self] in self?.sessionFailed($0) }
-        receiver.onControlConnected = { [weak self] in self?.sameDevice.didConnectControl() }
+        receiver.onControlConnected = { [weak self] in
+            guard let self, self.running else { return }
+            self.carPlayControlConnected = true
+            self.sameDevice.didConnectControl()
+        }
         backgroundExperiment.onLog = { RuntimeDiagnostics.shared.record("[后台实验] " + $0) }
         silentKeepAlive.onLog = { RuntimeDiagnostics.shared.record("[静音保活] " + $0) }
         localVolume.onLog = { RuntimeDiagnostics.shared.record("[本机媒体音量] " + $0) }
@@ -180,45 +185,83 @@ final class ReceiverViewController: UIViewController {
             instrument: instrumentState == .connected ? "仪表已连接" : instrumentState == .connecting ? "仪表连接中" : "仪表未连接",
             music: musicPlayback?.title ?? "播放状态未知")
     }
+    var automationCarPlayState: DashCastCarPlayState {
+        guard running else { return .stopped }
+        return carPlayControlConnected ? .running : .starting
+    }
+    var automationProjectionState: DashCastProjectionState {
+        switch instrumentState {
+        case .disconnected: return .disconnected
+        case .connecting: return .connecting
+        case .connected: return .connected
+        }
+    }
+    /// 显式快捷指令替代本次进程的启动自动连接，避免停止后被首次展示首页重新连上。
+    func prepareForAutomation() {
+        Self.handledAppLaunch = true
+        loadViewIfNeeded()
+    }
+    func automationStartCarPlay() throws {
+        try requestCarPlayStart()
+    }
+    func automationStopCarPlay() {
+        stopCarPlay(reason: "快捷指令停止 CarPlay")
+    }
+    func automationConnectInstrument() throws {
+        guard instrumentState == .disconnected else { return }
+        guard settings.canConnect else { throw ConfigurationError("请先保存完整的仪表 Wi-Fi 配置及 IP，或启用仪表发现。") }
+        joinAndConnect(settings)
+    }
+    func automationDisconnectInstrument() {
+        cancelInstrumentConnection()
+    }
     @objc private func toggleCarPlay() {
         if running { stopCarPlay(reason: "用户停止 CarPlay") } else { startCarPlay() }
     }
     private func startCarPlay() {
+        loadIdentityIfNeeded()
+        guard identity != nil else { return }
+        do { try requestCarPlayStart() }
+        catch {
+            log("CarPlay 启动失败：\(error.localizedDescription)")
+            if settings.ssid.isEmpty || !settings.passwordIsKnown { openSettings() }
+        }
+    }
+    /// 共用启动入口；快捷指令失败时抛出错误，不在后台弹出设置页面。
+    private func requestCarPlayStart() throws {
         guard !running else { return }
         loadIdentityIfNeeded()
-        guard let identity else { return }
-        do {
-            let value = settings
-            guard !value.ssid.isEmpty, value.passwordIsKnown else { log("启动前需要保存 Wi-Fi 名称和密码"); openSettings(); return }
-            guard let address = ReceiverConfiguration.personalHotspotAddress() ?? ReceiverConfiguration.localIPv4Addresses().first else { throw ConfigurationError("请先让手机接入 Wi-Fi。") }
-            let channel = value.wifiChannel
-            var config = ReceiverConfiguration(address: address, ssid: value.ssid, password: value.password, wifiChannel: channel,
-                audioEnabled: false, deviceID: ReceiverConfiguration.persistentDeviceID())
-            config.rightHandDrive = value.rightHandDrive
-            config.squareCarPlay = value.squareCarPlay
-            config.width = value.resolution.dimensions.width
-            config.height = value.resolution.dimensions.height
-            try config.validate()
-            logAudioRoute("CarPlay 启动")
-            log("请求 CarPlay 分辨率：\(value.resolution.title)；实际视频尺寸以收到的码流为准。")
-            running = true; musicPlayback = nil
-            easyConn.resetVideo()
-            log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
-            updateKeepAlive(previous: nil)
-            displayedVideo = false; lastVideoTime = 0
-            video.resumeRendering(); pictureInPicture.configure(enabled: true)
-            UIApplication.shared.isIdleTimerDisabled = true; refreshButtons()
-            receiver.onListening = { [weak self] port in
-                guard let self, self.running else { return }
-                var live = config; live.port = port; self.sameDevice.start(configuration: live, identity: identity)
-            }
-            receiver.start(configuration: config, identity: identity)
-        } catch { log("CarPlay 启动失败：\(error.localizedDescription)") }
+        guard let identity else { throw ConfigurationError("认证证书缺失或校验失败，请检查应用文件夹 Identity 和日志。") }
+        let value = settings
+        guard !value.ssid.isEmpty, value.passwordIsKnown else { throw ConfigurationError("请先在设置中保存 Wi-Fi 名称和密码。") }
+        guard let address = ReceiverConfiguration.personalHotspotAddress() ?? ReceiverConfiguration.localIPv4Addresses().first else { throw ConfigurationError("请先让手机接入 Wi-Fi。") }
+        let channel = value.wifiChannel
+        var config = ReceiverConfiguration(address: address, ssid: value.ssid, password: value.password, wifiChannel: channel,
+            audioEnabled: false, deviceID: ReceiverConfiguration.persistentDeviceID())
+        config.rightHandDrive = value.rightHandDrive
+        config.squareCarPlay = value.squareCarPlay
+        config.width = value.resolution.dimensions.width
+        config.height = value.resolution.dimensions.height
+        try config.validate()
+        logAudioRoute("CarPlay 启动")
+        log("请求 CarPlay 分辨率：\(value.resolution.title)；实际视频尺寸以收到的码流为准。")
+        running = true; carPlayControlConnected = false; musicPlayback = nil
+        easyConn.resetVideo()
+        log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
+        updateKeepAlive(previous: nil)
+        displayedVideo = false; lastVideoTime = 0
+        video.resumeRendering(); pictureInPicture.configure(enabled: true)
+        UIApplication.shared.isIdleTimerDisabled = true; refreshButtons()
+        receiver.onListening = { [weak self] port in
+            guard let self, self.running else { return }
+            var live = config; live.port = port; self.sameDevice.start(configuration: live, identity: identity)
+        }
+        receiver.start(configuration: config, identity: identity)
     }
     private func stopCarPlay(reason: String) {
         RuntimeDiagnostics.shared.record("CarPlay 停止：\(reason)")
         endBackgroundTask(); pictureInPicture.stop()
-        running = false; musicPlayback = nil
+        running = false; carPlayControlConnected = false; musicPlayback = nil
         backgroundExperiment.stop()
         silentKeepAlive.stop()
         receiver.onListening = nil; sameDevice.stop(); receiver.stop(); easyConn.resetVideo()
@@ -514,4 +557,10 @@ final class ReceiverViewController: UIViewController {
         let session = AVAudioSession.sharedInstance()
         RuntimeDiagnostics.shared.record("\(event) uptime=\(ProcessInfo.processInfo.systemUptime) 输出=\(session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")) category=\(session.category.rawValue) mode=\(session.mode.rawValue) \(PlaybackAudioSession.shared.diagnosticSummary())")
     }
+}
+
+/// 自动化和所有前台场景共享会话；查询不会创建控制器。
+@MainActor
+enum DashCastAutomationAccess {
+    static let session = DashCastAutomation(makeController: { ReceiverViewController() })
 }
