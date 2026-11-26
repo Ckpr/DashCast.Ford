@@ -61,7 +61,7 @@ for path in app.rglob('*'):
     }:
         raise SystemExit(f'Unexpected signing or authentication material: {path}')
 PY
-(cd build && /usr/bin/zip -qry TDSCarKit-unsigned.ipa Payload)
-unzip -t build/TDSCarKit-unsigned.ipa
-(cd build && shasum -a 256 TDSCarKit-unsigned.ipa > TDSCarKit-unsigned.ipa.sha256)
-echo 'Built build/TDSCarKit-unsigned.ipa (requires local re-signing before installation).'
+(cd build && /usr/bin/zip -qry DashCast-Haojue.ipa Payload)
+unzip -t build/DashCast-Haojue.ipa
+(cd build && shasum -a 256 DashCast-Haojue.ipa > DashCast-Haojue.ipa.sha256)
+echo 'Built build/DashCast-Haojue.ipa (requires local re-signing before installation).'

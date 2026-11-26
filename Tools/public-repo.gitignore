@@ -1,0 +1,54 @@
+# Local authentication, credentials and personal configuration
+.local/
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.p7b
+*.cer
+*.pem
+*.key
+*.x963
+*.mobileprovision
+*.provisionprofile
+# Build output and caches
+appfile/
+.build/
+.build-cache/
+.swiftpm/
+build/
+build-*/
+DerivedData/
+*.app/
+*.ipa
+*.xcarchive/
+*.dSYM/
+*.log
+__pycache__/
+*.pyc
+# Xcode / macOS user state
+**/xcuserdata/
+*.xcuserstate
+.DS_Store
+# Local analysis artifacts
+analysis/
+reference/
+bin/
+obj/
+publish/
+.dotnet/
+.vs/
+ffmpeg.exe
+
+# Private development and generated delivery files
+offline-mfi/
+demo-server/
+appfile/
+Identity/
+*.exe
+*.apk
+
+# Never publish private workspace materials
+私有文件/
+AGENTS.md

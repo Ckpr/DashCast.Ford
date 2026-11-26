@@ -72,7 +72,7 @@ def source_paths(target):
         for build_id in phase['files']:
             path = objects[objects[build_id]['fileRef']]['path']
             assert (root / path).is_file(), f'Missing source {path}'
-            assert not {'offline-mfi', 'demo-server', 'appfile'}.intersection(pathlib.Path(path).parts)
+            assert not {'私有文件', 'offline-mfi', 'demo-server', 'appfile'}.intersection(pathlib.Path(path).parts)
             result.add(path)
     return result
 

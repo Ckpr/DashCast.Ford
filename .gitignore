@@ -48,3 +48,7 @@ appfile/
 Identity/
 *.exe
 *.apk
+
+# Never publish private workspace materials
+私有文件/
+AGENTS.md

@@ -77,8 +77,8 @@ jobs:
         with:
           name: DashCast.Haojue-unsigned-${{ github.sha }}
           path: |
-            build/TDSCarKit-unsigned.ipa
-            build/TDSCarKit-unsigned.ipa.sha256
+            build/DashCast-Haojue.ipa
+            build/DashCast-Haojue.ipa.sha256
           if-no-files-found: error
           retention-days: 7
       - name: Upload build diagnostics

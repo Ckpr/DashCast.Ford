@@ -19,10 +19,10 @@
 
 成功后的产物名称为 `DashCast.Haojue-unsigned-<提交号>`，包含：
 
-- `TDSCarKit-unsigned.ipa`
-- `TDSCarKit-unsigned.ipa.sha256`
+- `DashCast-Haojue.ipa`
+- `DashCast-Haojue.ipa.sha256`
 
-同时保留构建诊断和模拟器预览产物七天。下载后请按 `.sha256` 文件校验。产物保留原文件名，以兼容现有安装及交付流程。
+同时保留构建诊断和模拟器预览产物七天。下载后请按 `.sha256` 文件校验。IPA 文件名固定为 `DashCast-Haojue.ipa`，校验文件名固定为 `DashCast-Haojue.ipa.sha256`。
 
 ## 个人签名与认证文件
 

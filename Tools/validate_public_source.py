@@ -6,7 +6,7 @@ import subprocess
 
 root = pathlib.Path(__file__).resolve().parents[1]
 files = subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z']).decode('utf-8').split('\0')
-blocked = {'.local', 'offline-mfi', 'demo-server', 'appfile', 'Identity', 'xcuserdata', '__pycache__'}
+blocked = {'私有文件', 'AGENTS.md', '.local', 'offline-mfi', 'demo-server', 'appfile', 'Identity', 'xcuserdata', '__pycache__'}
 extensions = {'.p12', '.p8', '.p7b', '.cer', '.pem', '.key', '.x963', '.mobileprovision',
               '.provisionprofile', '.ipa', '.apk', '.exe', '.log'}
 secrets = re.compile(rb'-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{30,}')
