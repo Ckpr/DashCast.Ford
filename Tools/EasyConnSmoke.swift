@@ -60,6 +60,27 @@ enum EasyConnSmoke {
         print("PASS: fragmented/coalesced packets, malformed lengths, QR Unicode/special characters/duplicates and H264-only negotiation")
         print("PASS: legacy zero quality fields and 720p / 30 fps / 4 Mbps capture; invalid FPS and bitrate rejected")
 
+        var capabilities = config
+        capabilities.replaceSubrange(12..<16, with: EasyConnWire.little(2))
+        capabilities[24] = 9; capabilities[25] = 1; capabilities[26] = 1
+        capabilities[29] = 1; capabilities[30] = 7
+        let capable = try EasyConnWire.Capture(capabilities)
+        precondition(capable.supportedCodecs == 2 && capable.captureMode == 9 && capable.touchMode == 1)
+        precondition(capable.orientation == 1 && capable.displayID == 0 && capable.reserved == 7)
+        precondition(capable.reply.count == 9 && capable.reply.last == 0, "must not advertise unsupported extended protocol")
+        precondition(capture.reply.count == 8, "legacy response layout must remain eight bytes")
+        let diagnostic = EasyConnWire.captureDiagnostic(capabilities)
+        precondition(diagnostic.contains("supportCodec=2") && diagnostic.contains("touchMode=1"))
+        precondition(diagnostic.contains("supportExtendProtocol=1") && diagnostic.contains("reserved=7"))
+        var secondary = capabilities; secondary[27] = 1
+        rejects { _ = try EasyConnWire.Capture(secondary) }
+        var alternateVideo = capabilities; alternateVideo[28] = 1
+        rejects { _ = try EasyConnWire.Capture(alternateVideo) }
+        var unknownCaptureMode = capabilities; unknownCaptureMode[24] = 128
+        rejects { _ = try EasyConnWire.Capture(unknownCaptureMode) }
+        print("PASS: named capability/mode bytes, extension capability decline, legacy reply and unsupported display/video rejection")
+
+
         let frame = FrameResult(); var compression: VTCompressionSession?
         precondition(VTCompressionSessionCreate(allocator: kCFAllocatorDefault, width: 64, height: 64, codecType: kCMVideoCodecType_H264,
             encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: { ref, _, status, _, sample in

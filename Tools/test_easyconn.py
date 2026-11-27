@@ -81,6 +81,7 @@ try:
         reverse = connect(10922)
         request(reverse, 0x20000)
         control_stream = connect(10921)
+        assert control(control_stream, 64) == b'', 'Control heartbeat must not advance the capture phase'
         if run != 2:
             assert len(control(control_stream, 48)) == 8
         # Cycle 3 reproduces the real Haojue cluster: 0x0010 is the first
@@ -91,12 +92,24 @@ try:
         struct.pack_into('<I', config, 4, 30 if run else 0)
         struct.pack_into('<I', config, 8, 2)
         struct.pack_into('<HHI', config, 16, 40, 60000, 4_000_000 if run else 2000)
+        if run == 2:
+            # Use the observed cluster geometry/quality and exercise SDK-defined
+            # capability bytes instead of requiring entire words to be zero.
+            struct.pack_into('<HHI', config, 0, 800, 384, 0)
+            struct.pack_into('<I', config, 12, 2)
+            struct.pack_into('<I', config, 20, 4_194_304)
+            config[24:32] = bytes([9, 1, 1, 0, 0, 1, 7, 0])
         actual = control(control_stream, 16, config)
-        assert struct.unpack('<IHH', actual) == (2, 64, 64)
+        assert struct.unpack('<IHH', actual[:8]) == (2, 64, 64)
+        assert actual[8:] == (b'\x00' if run == 2 else b''), 'Only base protocol support may be advertised'
+        assert control(control_stream, 64) == b'', 'Heartbeat must preserve configured phase'
+        if run == 2:
+            print('PASS: 800x384 H264 request with nonzero capabilities and explicit base-protocol reply')
         print(f'PASS: cycle {run + 1}: capture quality accepted; reply preserves actual source dimensions, standard ports and raw payload')
         if run == 2:
             print('PASS: direct 0x0010 capture negotiation without optional version query')
         control(control_stream, 112)
+        assert control(control_stream, 64) == b'', 'Heartbeat must preserve started state'
         data = connect(10920)
         # 按键仅采集；未支持的请求明确拒绝，但必须保留当前视频和心跳会话。
         for command, payload, expected in [
@@ -175,6 +188,8 @@ try:
     assert 'phase=0 expected=0x0030' in diagnostic_text
     assert '断开快照：' in diagnostic_text and 'lastCmd=0x00000070' in diagnostic_text
     assert '仪表未查询版本，直接发送视频配置' in diagnostic_text
+    assert 'supportCodec=2' in diagnostic_text and 'supportExtendProtocol=1' in diagnostic_text
+    assert '本端应答 supportExtendProtocol=0' in diagnostic_text
     assert private_marker.decode() not in diagnostic_text
     close_all()
     print('PASS: out-of-order control rejection retains command/phase snapshot without logging payload')

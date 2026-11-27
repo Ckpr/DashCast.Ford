@@ -283,14 +283,14 @@ final class EasyConnSender {
                 }
             }
         } else if channel.port == 10921 {
-            if command == 48, channel.phase == 0 {
+            if command == 64, packet.body.isEmpty {
+                send(EasyConnWire.control(65), id: id)
+            } else if command == 48, channel.phase == 0 {
                 channel.phase = 1; send(EasyConnWire.control(49, EasyConnWire.little(5002) + EasyConnWire.little(1)), id: id)
             } else if command == 16, channel.phase == 0 || channel.phase == 1 {
                 // 实际豪爵仪表可省略版本查询，直接发送同一格式的视频配置。
                 if channel.phase == 0 { log("仪表未查询版本，直接发送视频配置；按直接配置流程继续协商。") }
-                if packet.body.count == 32 {
-                    log("视频配置字段：width=\(EasyConnWire.integer(packet.body, 0, 2)) height=\(EasyConnWire.integer(packet.body, 2, 2)) fps=\(EasyConnWire.integer(packet.body, 4)) encoder=\(EasyConnWire.integer(packet.body, 8)) bitrate=\(EasyConnWire.integer(packet.body, 20))")
-                }
+                log("视频配置字段：" + EasyConnWire.captureDiagnostic(packet.body))
                 let config = try EasyConnWire.Capture(packet.body)
                 capture = config; configurationID = UUID(); h264 = []; h264Bytes = 0; awaitingKeyframe = true
                 if !startupGOP.isEmpty {
@@ -300,7 +300,10 @@ final class EasyConnSender {
                 let reply: Data
                 let width = dimensions.width > 0 ? dimensions.width : 1280
                 let height = dimensions.height > 0 ? dimensions.height : 720
-                reply = EasyConnWire.little(2) + EasyConnWire.little(UInt32(width), count: 2) + EasyConnWire.little(UInt32(height), count: 2)
+                reply = config.makeReply(width: Int(width), height: Int(height))
+                if config.supportExtendedProtocol != 0 {
+                    log("仪表声明扩展能力=\(config.supportExtendedProtocol)，本端应答 supportExtendProtocol=0，使用普通 H.264 配置。")
+                }
                 channel.phase = 2; send(EasyConnWire.control(17, reply), id: id)
                 log("仪表请求：\(config.width)×\(config.height)，\(config.framesPerSecond) 帧/秒，\(config.bitrate) bit/s。")
                 log("已协商 H.264：\(width)×\(height)；透传 CarPlay 原始码流，保留源分辨率、帧率和码率。")

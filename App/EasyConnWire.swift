@@ -120,28 +120,64 @@ enum EasyConnWire {
         buffer = Data(buffer.dropFirst(header + size))
         return Packet(command: command, body: body)
     }
+    /// 32 字节普通视频配置；能力和模式按 SDK 字段边界解析，不作为整字保留位判断。
     struct Capture {
         let width: Int
         let height: Int
         let encoder: Int
         let framesPerSecond: Int
-        /// 协议单位为 bit/s；转发已有 CarPlay 码流时不据此重新编码。
         let bitrate: Int
+        let supportedCodecs: UInt32
+        let captureMode: Int
+        let touchMode: Int
+        let orientation: Int
+        let displayID: Int
+        let videoType: Int
+        let supportExtendedProtocol: Int
+        let reserved: UInt32
+
         init(_ data: Data) throws {
-            guard data.count == 32 else { throw Failure.invalid("仅支持 32 字节普通视频配置") }
+            guard data.count == 32 else { throw Failure.invalid("仅支持 32 字节普通视频配置，实际 bytes=\(data.count)") }
             width = Int(integer(data, 0, 2)); height = Int(integer(data, 2, 2))
-            encoder = Int(integer(data, 8))
-            framesPerSecond = Int(integer(data, 4))
+            framesPerSecond = Int(integer(data, 4)); encoder = Int(integer(data, 8))
+            supportedCodecs = integer(data, 12)
             bitrate = Int(integer(data, 20))
-            guard (16...2048).contains(width), (16...2048).contains(height),
-                  encoder == 2, (0...60).contains(framesPerSecond),
-                  (0...100_000_000).contains(bitrate),
-                  integer(data, 12) == 0, integer(data, 24) == 0, integer(data, 28) == 0 else {
-                throw Failure.invalid("仅支持 H.264 主显示普通拉帧，尺寸 16–2048、帧率 0–60、码率 0–100 Mbps")
+            captureMode = Int(integer(data, 24, 1)); touchMode = Int(integer(data, 25, 1))
+            orientation = Int(integer(data, 26, 1)); displayID = Int(integer(data, 27, 1))
+            videoType = Int(integer(data, 28, 1)); supportExtendedProtocol = Int(integer(data, 29, 1))
+            reserved = integer(data, 30, 2)
+            guard (16...2048).contains(width), (16...2048).contains(height) else {
+                throw Failure.invalid("视频尺寸不支持：\(width)×\(height)，范围 16–2048")
             }
+            guard encoder == 2 else { throw Failure.invalid("仅支持 H.264，实际 encoder=\(encoder)") }
+            guard (0...60).contains(framesPerSecond) else { throw Failure.invalid("帧率不支持：fps=\(framesPerSecond)，范围 0–60") }
+            guard (0...100_000_000).contains(bitrate) else { throw Failure.invalid("码率不支持：bitrate=\(bitrate)，范围 0–100 Mbps") }
+            // 低四位为拉伸、单线程、软件编码和固定码率偏好；转发已有 H.264 时不重编码。
+            guard captureMode & ~0x0F == 0 else { throw Failure.invalid("采集模式不支持：capScreenMode=\(captureMode)") }
+            guard (0...4).contains(orientation) else { throw Failure.invalid("方向不支持：orientation=\(orientation)") }
+            guard displayID == 0 else { throw Failure.invalid("仅支持主显示：displayId=\(displayID)") }
+            guard videoType == 0 else { throw Failure.invalid("仅支持普通视频：videoType=\(videoType)") }
         }
-        var reply: Data { EasyConnWire.little(UInt32(encoder)) + EasyConnWire.little(UInt32(width), count: 2) + EasyConnWire.little(UInt32(height), count: 2) }
+        /// 保持实际码流尺寸；请求方有扩展能力字段时，显式回复 0，避免声明尚未实现的扩展协议。
+        func makeReply(width: Int, height: Int) -> Data {
+            var result = EasyConnWire.little(UInt32(encoder)) + EasyConnWire.little(UInt32(width), count: 2) + EasyConnWire.little(UInt32(height), count: 2)
+            if supportExtendedProtocol != 0 { result.append(0) }
+            return result
+        }
+        var reply: Data { makeReply(width: width, height: height) }
     }
+    /// 只输出固定视频配置的数值字段，不输出后缀数据或完整正文。
+    static func captureDiagnostic(_ data: Data) -> String {
+        guard data.count == 32 else { return "bytes=\(data.count)，不是 32 字节普通配置" }
+        let fields: [(String, Int, Int)] = [
+            ("width",0,2), ("height",2,2), ("fps",4,4), ("encoder",8,4),
+            ("supportCodec",12,4), ("minQuality",16,2), ("maxQuality",18,2), ("bitrate",20,4),
+            ("capScreenMode",24,1), ("touchMode",25,1), ("orientation",26,1), ("displayId",27,1),
+            ("videoType",28,1), ("supportExtendProtocol",29,1), ("reserved",30,2)
+        ]
+        return fields.map { "\($0.0)=\(integer(data, $0.1, $0.2))" }.joined(separator: " ")
+    }
+
 }
 
 /// 二维码仅携带参数，不向其中的 HTTP URL 请求网页或发送视频。
