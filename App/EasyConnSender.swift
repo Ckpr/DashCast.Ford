@@ -319,14 +319,17 @@ final class EasyConnSender {
                         self?.queue.async { [weak self] in
                             guard let self, self.generation == run else { return }
                             self.weatherPending = false
-                            guard self.channels[id] != nil else { return }
                             switch result {
                             case .success(let body):
                                 guard body.count <= 65536, (try? JSONSerialization.jsonObject(with: body)) is [String: Any] else {
                                     self.log("天气结果格式异常，未发送。"); return
                                 }
-                                self.send(EasyConnWire.business(0x20340, body), id: id)
-                                self.log("天气结果已提交发送 cmd=0x00020340 bytes=\(body.count)；仪表是否显示以实机为准。")
+                                // 官方 SDK 将 P2C 主动消息放入 0x00020000 反向业务连接的发送队列。
+                                guard let target = self.channels.first(where: { $0.value.port == 10922 && $0.value.phase == 2 })?.key else {
+                                    self.log("天气已取得，但反向业务通道未就绪；等待下次仪表请求。"); return
+                                }
+                                self.send(EasyConnWire.business(0x20340, body), id: target)
+                                self.log("天气结果已提交反向业务通道 cmd=0x00020340 bytes=\(body.count)；仪表是否显示以实机为准。")
                             case .failure(let error): self.log("天气查询失败：" + error.localizedDescription)
                             }
                         }
