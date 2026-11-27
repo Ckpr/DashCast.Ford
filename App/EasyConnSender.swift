@@ -297,6 +297,8 @@ final class EasyConnSender {
                 if channel.phase == 2 { startHeartbeat(id) }
             } else if command == 0x10010, channel.phase == 1 {
                 _ = try JSONSerialization.jsonObject(with: packet.body)
+                log(EasyConnWire.buttonCapabilityDiagnostic(packet.body))
+                log("按键通道诊断：标准业务 0x00010350 已接入学习；0x00010600 扩展封装与 0x00010760 BLE HID 状态会记录；尚未监听系统蓝牙 HID/媒体按键。")
                 // 使用标准端口和原始 Annex B 载荷；不声明官方 iOS RV 的 phoneOs 字段。
                 let info = try JSONSerialization.data(withJSONObject: ["phoneType": "iPhone", "phoneName": "TDS Car Kit", "packageName": "local.tds.carkit", "supportFunction": 0, "token": 0] as [String: Any])
                 send(EasyConnWire.business(0x10011, info), id: id)

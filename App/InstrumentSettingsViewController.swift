@@ -162,6 +162,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private func beginLearning(_ action: InstrumentButtonAction) {
         finishLearning()
         let id = UUID(); learningID = id
+        let route = AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+        RuntimeDiagnostics.shared.record("按键学习开始：\(action.title)，窗口=20秒，音频输出类型=[\(route)]；仅接受亿连标准短按/长按，系统蓝牙媒体键尚未接入学习，蓝牙音频路由不代表 HID 已连接。")
         let alert = UIAlertController(title: "等待“\(action.title)”按键", message: "请在 20 秒内短按或长按手把上的一个键。接听、挂断可与其它功能共用；普通功能之间不能共用同一输入。", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in self?.finishLearning() })
         if draft.buttonBindings.event(for: action) != nil {

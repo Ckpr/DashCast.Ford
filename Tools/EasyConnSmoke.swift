@@ -176,6 +176,30 @@ enum EasyConnSmoke {
             precondition(EasyConnWire.observeBusiness(.init(command: 0x10350, body: Data(invalid.utf8))).reply == 0x80000020)
             precondition(EasyConnWire.buttonEvent(.init(command: 0x10350, body: Data(invalid.utf8))) == nil)
         }
+        let capabilities = EasyConnWire.buttonCapabilityDiagnostic(Data(#"{"supportFunction":16384,"bluetoothPolicy":2,"supportHID":true,"supportDownloadScreenEvt":false,"token":"secret-token","btName":"secret-device","sn":"secret-sn"}"#.utf8))
+        precondition(capabilities.contains("BLE_HID能力位=true") && capabilities.contains("supportHID=true"))
+        precondition(capabilities.contains("supportDownloadScreenEvt=false") && capabilities.contains("transportType=未声明"))
+        precondition(!capabilities.contains("secret"))
+        precondition(EasyConnWire.buttonCapabilityDiagnostic(Data(#"{"supportHID":"secret","supportFunction":true}"#.utf8)).contains("BLE_HID能力位=未知"))
+        precondition(EasyConnWire.buttonCapabilityDiagnostic(Data("[]".utf8)).contains("无法判断"))
+        for status in 0...3 {
+            let observation = EasyConnWire.observeBusiness(.init(command: 0x10760, body: Data("{\"status\":\(status),\"private\":\"secret\"}".utf8)))
+            precondition(observation.reply == 0x10761 && observation.message.contains("status=\(status)"))
+            precondition(!observation.message.contains("secret"))
+        }
+        for invalid in ["{}", #"{"status":true}"#, #"{"status":1.5}"#, #"{"status":4}"#] {
+            precondition(EasyConnWire.observeBusiness(.init(command: 0x10760, body: Data(invalid.utf8))).reply == 0x80000020)
+        }
+        let envelope = EasyConnWire.little(0x10350) + EasyConnWire.little(0) + EasyConnWire.little(7) + EasyConnWire.little(0) + body
+        let extended = EasyConnWire.observeBusiness(.init(command: 0x10600, body: envelope))
+        precondition(extended.message.contains("4359") && extended.message.contains("request=7") && !extended.message.contains("do-not-log-this"))
+        precondition(EasyConnWire.buttonEvent(.init(command: 0x10600, body: envelope)) == nil)
+        for length in 0..<16 {
+            precondition(EasyConnWire.observeBusiness(.init(command: 0x10600, body: Data(count: length))).reply == 0x80000020)
+        }
+        let responseEnvelope = EasyConnWire.little(0x10350) + EasyConnWire.little(0) + EasyConnWire.little(7) + EasyConnWire.little(3) + body
+        precondition(!EasyConnWire.observeBusiness(.init(command: 0x10600, body: responseEnvelope)).message.contains("code="))
+        print("PASS: button capability privacy, BLE HID status validation and extended event boundary diagnostics")
         let event = EasyConnWire.observeBusiness(.init(command: 0x40010, body: Data(count: 10)))
         precondition(event.reply == nil && event.message.contains("keyCode=0"))
         for command: UInt32 in [0x10351, 0x80000010, 0x60000020] {

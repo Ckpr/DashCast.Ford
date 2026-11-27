@@ -14,10 +14,61 @@ enum EasyConnWire {
         let reply: UInt32?
     }
 
+    /// 仅记录按键相关能力；不输出仪表标识、蓝牙名称、令牌或完整握手 JSON。
+    static func buttonCapabilityDiagnostic(_ data: Data) -> String {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return "仪表按键能力：握手不是有效 JSON 对象，无法判断。"
+        }
+        let keys = ["transportType", "bluetoothPolicy", "supportFunction", "supportFunctionEx",
+                    "supportHID", "supportDownloadScreenEvt", "supportScreenTouch", "supportPhoneControlMirror"]
+        let fields = keys.map { key -> String in
+            guard let value = json[key] else { return "\(key)=未声明" }
+            guard let number = value as? NSNumber else { return "\(key)=类型无效" }
+            let isBoolean = CFGetTypeID(number) == CFBooleanGetTypeID()
+            if key.hasPrefix("support"), !["supportFunction", "supportFunctionEx"].contains(key) {
+                return "\(key)=\(isBoolean ? (number.boolValue ? "true" : "false") : "类型无效")"
+            }
+            guard !isBoolean, number.doubleValue.isFinite,
+                  number.doubleValue.rounded() == number.doubleValue else { return "\(key)=类型无效" }
+            return "\(key)=\(number.stringValue)"
+        }
+        let ble: String
+        if let number = json["supportFunction"] as? NSNumber,
+           CFGetTypeID(number) != CFBooleanGetTypeID(),
+           let mask = Int64(number.stringValue) {
+            ble = (mask & 16384) != 0 ? "true" : "false"
+        } else { ble = "未知" }
+        return "仪表按键能力：" + fields.joined(separator: " ") + " BLE_HID能力位=\(ble)；声明不代表蓝牙已连接。"
+    }
+
     /// 采集辅助消息，不执行按键；普通请求明确回复不支持，响应和单向事件不回包。
     static func observeBusiness(_ packet: Packet) -> BusinessObservation {
         let head = String(format: "cmd=0x%08X bytes=%d", packet.command, packet.body.count)
         let reply: UInt32? = needsBusinessReply(packet.command) ? 0x80000010 : nil
+        if packet.command == 0x10760 {
+            guard let json = try? JSONSerialization.jsonObject(with: packet.body) as? [String: Any],
+                  let status = jsonInteger(json["status"]), (0...3).contains(status) else {
+                return BusinessObservation(message: "BLE HID 状态采集 \(head)；status 缺失或无效，未修改状态。", reply: 0x80000020)
+            }
+            let names = ["默认", "注册成功", "注册失败", "断开"]
+            return BusinessObservation(message: "BLE HID 状态采集 \(head) status=\(status)(\(names[Int(status)]))；仪表通知，不代表本应用已收到系统按键。", reply: 0x10761)
+        }
+        if packet.command == 0x10600 {
+            guard packet.body.count >= 16 else {
+                return BusinessObservation(message: "扩展协议采集 \(head)；不足 16 字节扩展头，未执行。", reply: 0x80000020)
+            }
+            let subcommand = integer(packet.body, 0)
+            let channel = integer(packet.body, 4)
+            let request = integer(packet.body, 8)
+            let response = integer(packet.body, 12)
+            let header = String(format: "subCmd=0x%08X channel=%u request=%u response=%u", subcommand, channel, request, response)
+            let nested = Packet(command: subcommand, body: Data(packet.body.dropFirst(16)))
+            if subcommand == 0x10350, response == 0 {
+                let observation = observeBusiness(nested)
+                return BusinessObservation(message: "扩展协议采集 \(head) \(header)；\(observation.message)；扩展按键仅诊断，尚未接入学习。", reply: reply)
+            }
+            return BusinessObservation(message: "扩展协议采集 \(head) \(header)；仅记录头字段，不执行、不输出载荷。", reply: reply)
+        }
         if packet.command == 0x10350 {
             guard let fields = buttonFields(packet.body) else {
                 return BusinessObservation(message: "按键采集 \(head)；code/type 缺失或不是有效整数，未执行。", reply: 0x80000020)
