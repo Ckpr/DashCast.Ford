@@ -82,6 +82,7 @@ shared = 'Shared/CarPlayActivityAttributes.swift'
 assert shared in app_sources and shared in widget_sources
 assert 'App/AppDelegate.swift' in app_sources
 assert {'App/DashCastAutomation.swift', 'App/DashCastAppIntents.swift'} <= app_sources
+assert 'App/InstrumentCallObserver.swift' in app_sources
 assert 'Activity/CarPlayLiveActivity.swift' not in app_sources
 assert widget_sources == {shared, 'Activity/CarPlayLiveActivity.swift'}
 widget_id = next(key for key, obj in objects.items() if obj is widget)

@@ -17,6 +17,7 @@ public struct InstrumentButtonEvent: Codable, Equatable, Hashable {
 public enum InstrumentButtonAction: String, CaseIterable, Codable {
     case up, down, left, right, confirm, back
     case playPause, nextTrack, previousTrack, volumeUp, volumeDown, mute, siri, phoneToggle, endCall
+    public var isCallAction: Bool { self == .phoneToggle || self == .endCall }
     public var title: String {
         switch self {
         case .up: return "上"
@@ -38,29 +39,48 @@ public enum InstrumentButtonAction: String, CaseIterable, Codable {
     }
 }
 
-/// 每个动作绑定一个输入；同一个键码/手势只允许执行一个动作。
+/// 仅保留系统通话阶段，不保存电话号码、联系人或通话标识。
+public struct InstrumentCallContext: Equatable {
+    public let hasIncomingCall: Bool
+    public let hasOngoingCall: Bool
+    public init(hasIncomingCall: Bool = false, hasOngoingCall: Bool = false) {
+        self.hasIncomingCall = hasIncomingCall
+        self.hasOngoingCall = hasOngoingCall
+    }
+    public static let idle = InstrumentCallContext()
+}
+
+/// 普通功能不能共用同一输入；接听和挂断可与普通功能或彼此共用。
 public struct InstrumentButtonBindings: Equatable {
     private var values: [String: InstrumentButtonEvent] = [:]
     public init() {}
     public init(data: Data?) {
         guard let data, let decoded = try? JSONDecoder().decode([String: InstrumentButtonEvent].self, from: data) else { return }
-        var seen = Set<InstrumentButtonEvent>()
+        var seenNormal = Set<InstrumentButtonEvent>()
         for action in InstrumentButtonAction.allCases {
-            if let event = decoded[action.rawValue], InstrumentButtonEvent(code: event.code, type: event.type) != nil,
-               seen.insert(event).inserted { values[action.rawValue] = event }
+            guard let event = decoded[action.rawValue], InstrumentButtonEvent(code: event.code, type: event.type) != nil else { continue }
+            if action.isCallAction || seenNormal.insert(event).inserted { values[action.rawValue] = event }
         }
     }
     public var data: Data { (try? JSONEncoder().encode(values)) ?? Data("{}".utf8) }
     public func event(for action: InstrumentButtonAction) -> InstrumentButtonEvent? { values[action.rawValue] }
-    public func action(for event: InstrumentButtonEvent) -> InstrumentButtonAction? {
-        InstrumentButtonAction.allCases.first { values[$0.rawValue] == event }
+    /// 每个输入只选择一个动作：来电接听优先，其次通话挂断，否则回落到普通功能。
+    public func action(for event: InstrumentButtonEvent, callContext: InstrumentCallContext = .idle) -> InstrumentButtonAction? {
+        if callContext.hasIncomingCall, values[InstrumentButtonAction.phoneToggle.rawValue] == event { return .phoneToggle }
+        if callContext.hasOngoingCall, values[InstrumentButtonAction.endCall.rawValue] == event { return .endCall }
+        return InstrumentButtonAction.allCases.first { !$0.isCallAction && values[$0.rawValue] == event }
     }
+    /// 返回占用该输入的其它普通功能；通话功能不参与普通功能的冲突检查。
+    public func conflictingAction(for event: InstrumentButtonEvent, as action: InstrumentButtonAction) -> InstrumentButtonAction? {
+        guard !action.isCallAction else { return nil }
+        return InstrumentButtonAction.allCases.first { !$0.isCallAction && $0 != action && values[$0.rawValue] == event }
+    }
+    /// 有冲突时返回冲突功能并保留所有原绑定，无冲突时保存并返回 nil。
     @discardableResult
     public mutating func learn(_ event: InstrumentButtonEvent, as action: InstrumentButtonAction) -> InstrumentButtonAction? {
-        let previous = self.action(for: event)
-        if let previous { values.removeValue(forKey: previous.rawValue) }
+        if let conflict = conflictingAction(for: event, as: action) { return conflict }
         values[action.rawValue] = event
-        return previous == action ? nil : previous
+        return nil
     }
     public mutating func clear(_ action: InstrumentButtonAction) { values.removeValue(forKey: action.rawValue) }
 }
@@ -90,7 +110,7 @@ public enum CarPlayNavigationControl {
     }
 }
 
-/// 使用标准 Consumer Control 和 Telephony HID，不模拟触屏坐标或推测通话状态。
+/// 使用标准 Consumer Control 和 Telephony HID，不模拟触屏坐标；通话动作由上层按系统通话状态筛选。
 public enum CarPlayButtonControl {
     public static let phoneHID = "2a2a2a2e"
     /// bit0 保留已验证的 Hook Switch 接听；bit1 为独立 Drop 挂断，不用 Hook Switch 切换通话。

@@ -14,6 +14,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private let backgroundExperiment = CarPlayBackgroundExperiment()
     private let silentKeepAlive = SilentAudioKeepAlive()
     private let localVolume = LocalMediaVolume()
+    private let callObserver = InstrumentCallObserver()
     private var musicPlayback: CarPlayMusicControl.Playback?
     private var settings = InstrumentSettings.empty
     private var identity: AccessoryIdentity?
@@ -142,11 +143,19 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
                 self.log("按键学习窗口接收：code=\(button.code) type=\(button.type)；本次不执行 CarPlay 操作。")
                 return
             }
-            guard let action = self.settings.buttonBindings.action(for: button) else {
-                self.log("按键未学习，保留原始记录：code=\(button.code) type=\(button.type)"); return
+            let callContext = self.callObserver.context
+            let bindings = self.settings.buttonBindings
+            guard let action = bindings.action(for: button, callContext: callContext) else {
+                let callOnly = InstrumentButtonAction.allCases.contains { $0.isCallAction && bindings.event(for: $0) == button }
+                if callOnly {
+                    self.log("按键仅绑定通话功能，当前阶段不生效：code=\(button.code) type=\(button.type)，待接听=\(callContext.hasIncomingCall)，通话中=\(callContext.hasOngoingCall)")
+                } else {
+                    self.log("按键未学习，保留原始记录：code=\(button.code) type=\(button.type)")
+                }
+                return
             }
             guard self.running else { self.log("按键已匹配 \(action.title)，CarPlay 未开启，仅记录。"); return }
-            self.log("按键映射：code=\(button.code) type=\(button.type) → \(action.title)")
+            self.log("按键映射：code=\(button.code) type=\(button.type) → \(action.title)，待接听=\(callContext.hasIncomingCall)，通话中=\(callContext.hasOngoingCall)")
             if [.volumeUp, .volumeDown, .mute].contains(action) { self.localVolume.perform(action); return }
             self.receiver.navigate(action)
         }

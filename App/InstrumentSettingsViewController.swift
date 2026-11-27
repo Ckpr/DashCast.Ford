@@ -163,7 +163,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private func beginLearning(_ action: InstrumentButtonAction) {
         finishLearning()
         let id = UUID(); learningID = id
-        let alert = UIAlertController(title: "等待“\(action.title)”按键", message: "请在 20 秒内短按或长按手把上的一个键。", preferredStyle: .alert)
+        let alert = UIAlertController(title: "等待“\(action.title)”按键", message: "请在 20 秒内短按或长按手把上的一个键。接听、挂断可与其它功能共用；普通功能之间不能共用同一输入。", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in self?.finishLearning() })
         if draft.buttonBindings.event(for: action) != nil {
             alert.addAction(UIAlertAction(title: "清除绑定", style: .destructive) { [weak self] _ in
@@ -174,8 +174,17 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         learningAlert = alert
         InstrumentButtonLearning.shared.begin(owner: id) { [weak self] event in
             guard let self, self.learningID == id else { return }
-            let previous = self.draft.buttonBindings.learn(event, as: action)
-            RuntimeDiagnostics.shared.record("按键学习草稿：code=\(event.code) type=\(event.type) → \(action.title)，替换=\(previous?.title ?? "无")；等待用户保存。")
+            if let conflict = self.draft.buttonBindings.learn(event, as: action) {
+                RuntimeDiagnostics.shared.record("按键学习冲突：code=\(event.code) type=\(event.type)，\(action.title) 与 \(conflict.title) 均为普通功能；原绑定保留。")
+                self.finishLearning { [weak self] in
+                    guard let self, self.view.window != nil else { return }
+                    let warning = UIAlertController(title: "按键冲突", message: "“\(event.title)”已用于“\(conflict.title)”。普通功能不能共用同一输入，请学习其它按键，或先清除原绑定。", preferredStyle: .alert)
+                    warning.addAction(UIAlertAction(title: "好", style: .default))
+                    self.present(warning, animated: true)
+                }
+                return
+            }
+            RuntimeDiagnostics.shared.record("按键学习草稿：code=\(event.code) type=\(event.type) → \(action.title)；通话绑定可共用，等待用户保存。")
             self.finishLearning(); self.tableView.reloadSections(IndexSet(integer: 4), with: .none)
         }
         present(alert, animated: true)
@@ -185,9 +194,13 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             RuntimeDiagnostics.shared.record("按键学习超时：\(action.title)；原绑定保留。")
         }
     }
-    private func finishLearning() {
+    private func finishLearning(completion: (() -> Void)? = nil) {
         if let learningID { InstrumentButtonLearning.shared.end(owner: learningID) }
-        learningID = nil; learningAlert?.dismiss(animated: true); learningAlert = nil
+        learningID = nil
+        let alert = learningAlert; learningAlert = nil
+        if let alert, alert.presentingViewController != nil {
+            alert.dismiss(animated: true, completion: completion)
+        } else { completion?() }
     }
     /// 选择请求的视频源尺寸；取消设置页时不会保存草稿。
     private func selectResolution(at indexPath: IndexPath) {
