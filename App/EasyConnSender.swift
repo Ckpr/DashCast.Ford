@@ -129,7 +129,7 @@ final class EasyConnSender {
     }
     private func expectedControlCommand(_ phase: Int) -> String {
         switch phase {
-        case 0: return "0x0030 版本协商"
+        case 0: return "0x0030 版本协商（可选），或 0x0010 视频配置"
         case 1: return "0x0010 视频配置"
         case 2: return "0x0070 启动视频"
         default: return "控制协商已完成；拉帧应使用 10920/0x0072"
@@ -285,7 +285,9 @@ final class EasyConnSender {
         } else if channel.port == 10921 {
             if command == 48, channel.phase == 0 {
                 channel.phase = 1; send(EasyConnWire.control(49, EasyConnWire.little(5002) + EasyConnWire.little(1)), id: id)
-            } else if command == 16, channel.phase == 1 {
+            } else if command == 16, channel.phase == 0 || channel.phase == 1 {
+                // 实际豪爵仪表可省略版本查询，直接发送同一格式的视频配置。
+                if channel.phase == 0 { log("仪表未查询版本，直接发送视频配置；按直接配置流程继续协商。") }
                 if packet.body.count == 32 {
                     log("视频配置字段：width=\(EasyConnWire.integer(packet.body, 0, 2)) height=\(EasyConnWire.integer(packet.body, 2, 2)) fps=\(EasyConnWire.integer(packet.body, 4)) encoder=\(EasyConnWire.integer(packet.body, 8)) bitrate=\(EasyConnWire.integer(packet.body, 20))")
                 }
