@@ -8,6 +8,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private let receiver = NativeReceiver()
     private let sameDevice = SameDeviceProbe()
     private let easyConn = EasyConnSender()
+    private let weatherService = InstrumentWeatherService()
     private let pictureInPicture = CarPlayPictureInPicture()
     private let video = H264Surface()
     private let dashboard = CarPlayDashboardView()
@@ -137,6 +138,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         pictureInPicture.onPlaybackChanged = { [weak self] playing in if playing { self?.video.resumeRendering() } else { self?.video.suspendRendering() } }
         pictureInPicture.attach(to: video.sampleBufferLayer)
         easyConn.onNeedsKeyframe = { [weak self] in self?.receiver.requestKeyframe() }
+        weatherService.onLog = { [weak self] in self?.log($0) }
+        easyConn.onWeatherRequest = { [weak self] completion in
+            guard let self else { completion(.failure(EasyConnWire.Failure.invalid("天气服务已释放"))); return }
+            self.weatherService.fetch(cacheDuration: TimeInterval(self.settings.weatherCacheMinutes * 60), completion: completion)
+        }
         easyConn.onButton = { [weak self] button in
             guard let self else { return }
             if InstrumentButtonLearning.shared.consume(button) {

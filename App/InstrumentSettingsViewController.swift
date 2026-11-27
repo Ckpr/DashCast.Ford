@@ -84,8 +84,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         finishLearning()
         InstrumentButtonLearning.shared.resumeActions(owner: learningScope)
     }
-    // 设置页顺序：仪表连接、自动连接、CarPlay、后台保活、按键学习、关于。
-    override func numberOfSections(in tableView: UITableView) -> Int { purpose == .settings ? 6 : 2 }
+    // 设置页顺序：仪表连接、自动连接、CarPlay、后台保活、按键学习、天气、关于。
+    override func numberOfSections(in tableView: UITableView) -> Int { purpose == .settings ? 7 : 2 }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         if section == 0 { return 4 }
         guard purpose == .settings else { return 1 }
@@ -94,17 +94,18 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         case 2: return 5
         case 3: return 3
         case 4: return InstrumentButtonAction.allCases.count
+        case 5: return 2
         default: return 1
         }
     }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         if section == 0 { return "仪表连接" }
         guard purpose == .settings else { return nil }
-        return ["仪表连接", "自动连接", "CarPlay", "后台保活", "按键学习", "关于"][section]
+        return ["仪表连接", "自动连接", "CarPlay", "后台保活", "按键学习", "天气", "关于"][section]
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? { nil }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let detail = purpose == .settings && ((indexPath.section == 2 && [0,1,3].contains(indexPath.row)) || indexPath.section == 4 || indexPath.section == 5)
+        let detail = purpose == .settings && ((indexPath.section == 2 && [0,1,3].contains(indexPath.row)) || indexPath.section == 4 || indexPath.section == 5 || indexPath.section == 6)
         let cell = UITableViewCell(style: detail ? .value1 : .default, reuseIdentifier: nil)
         cell.selectionStyle = .none
         if indexPath.section == 0 {
@@ -147,6 +148,14 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             cell.detailTextLabel?.text = draft.buttonBindings.event(for: action)?.title ?? "未学习"
             cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
             cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
+        } else if indexPath.section == 5 {
+            if indexPath.row == 0 {
+                cell.textLabel?.text = "天气缓存时间"; cell.detailTextLabel?.text = "\(draft.weatherCacheMinutes) 分钟"
+            } else {
+                cell.textLabel?.text = "天气数据来源"; cell.detailTextLabel?.text = "Open-Meteo · CC BY 4.0"
+                cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
+            }
+            cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
         } else {
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
             let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
@@ -158,6 +167,25 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         tableView.deselectRow(at: indexPath, animated: true)
         if purpose == .connect { if indexPath.section == 1 { save() }; return }
         if indexPath.section == 4 { beginLearning(InstrumentButtonAction.allCases[indexPath.row]) }
+        if indexPath.section == 5 {
+            if indexPath.row == 0 { chooseWeatherCache() }
+            else if let url = URL(string: "https://open-meteo.com/") { UIApplication.shared.open(url) }
+        }
+    }
+    private func chooseWeatherCache() {
+        let alert = UIAlertController(title: "天气缓存时间", message: nil, preferredStyle: .actionSheet)
+        for minutes in InstrumentSettings.weatherCacheOptions {
+            alert.addAction(UIAlertAction(title: "\(minutes) 分钟", style: .default) { [weak self] _ in
+                self?.draft.weatherCacheMinutes = minutes
+                self?.tableView.reloadSections(IndexSet(integer: 5), with: .none)
+            })
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = alert.popoverPresentationController {
+            popover.sourceView = tableView.cellForRow(at: IndexPath(row: 0, section: 5)) ?? view
+            popover.sourceRect = popover.sourceView?.bounds ?? .zero
+        }
+        present(alert, animated: true)
     }
     private func beginLearning(_ action: InstrumentButtonAction) {
         finishLearning()

@@ -4,7 +4,7 @@ import Foundation
 enum InstrumentSettingsSmoke {
     static func run() throws {
         let defaults = UserDefaults.standard
-        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "autoConnectInstrument", "autoStartCarPlay", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName"]
+        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "autoConnectInstrument", "autoStartCarPlay", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes"]
         let previous = keys.map { ($0, defaults.object(forKey: $0)) }
         defer {
             for (key, value) in previous {
@@ -12,6 +12,21 @@ enum InstrumentSettingsSmoke {
                 else { defaults.removeObject(forKey: key) }
             }
         }
+        defaults.removeObject(forKey: "weatherCacheMinutes")
+        precondition(InstrumentSettings.preferences().weatherCacheMinutes == 30)
+        precondition(InstrumentSettings.empty.weatherCacheMinutes == 30)
+        for invalid in [-1, 0, 15, 999] {
+            defaults.set(invalid, forKey: "weatherCacheMinutes")
+            precondition(InstrumentSettings.preferences().weatherCacheMinutes == 30)
+        }
+        for minutes in InstrumentSettings.weatherCacheOptions {
+            var value = InstrumentSettings.empty; value.weatherCacheMinutes = minutes
+            _ = try value.save()
+            precondition(InstrumentSettings.preferences().weatherCacheMinutes == minutes)
+        }
+        var invalidWeather = InstrumentSettings.empty; invalidWeather.weatherCacheMinutes = 0
+        precondition((try? invalidWeather.validated(requireInstrument: false)) == nil)
+        print("PASS: configurable weather cache defaults to 30 minutes, persists valid options and rejects invalid values")
         defaults.removeObject(forKey: "carPlayResolution")
         defaults.removeObject(forKey: "liveActivityBLEKeepAlive")
         defaults.removeObject(forKey: "silentAudioKeepAlive")

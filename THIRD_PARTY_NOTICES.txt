@@ -25,3 +25,9 @@ adapt PlayPort screen, event, clock, capability and HID layouts under GPL-3.0-or
 
 AudioStream.swift and CarPlayAudio.swift adapt PlayPort AudioStream/PCM wire
 formats under GPL-3.0-or-later; playback uses native AVFoundation.
+
+Weather data: Open-Meteo (https://open-meteo.com/), CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+Data is converted to the instrument weather JSON format (Chinese descriptions,
+SDK weather icons, rounded Celsius temperature and Beaufort wind force).
+The public endpoint is for non-commercial use. No API key is bundled.

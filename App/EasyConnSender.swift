@@ -58,6 +58,8 @@ final class EasyConnSender {
     var onStatus: ((String, Bool) -> Void)?
     var onNeedsKeyframe: (() -> Void)?
     var onButton: ((InstrumentButtonEvent) -> Void)?
+    var onWeatherRequest: ((@escaping (Result<Data, Error>) -> Void) -> Void)?
+    private var weatherPending = false
 
     func start(host: String, invitationPort: UInt16 = 10930, sourceWidth: Int = InstrumentVideoProfile.width, sourceHeight: Int = InstrumentVideoProfile.height) {
         queue.async { [weak self] in
@@ -101,7 +103,7 @@ final class EasyConnSender {
         if !listeners.isEmpty || !channels.isEmpty {
             log("发起连接清理：监听端口=\(listeners.keys.sorted())，反向通道=\(channels.count)，邀请连接=\(invitation != nil)")
         }
-        generation = UUID(); configurationID = UUID()
+        generation = UUID(); configurationID = UUID(); weatherPending = false
         setConnectionState(.disconnected)
         heartbeat?.cancel(); heartbeat = nil
         invitation?.cancel(); invitation = nil; invitationBuffer = Data()
@@ -302,6 +304,36 @@ final class EasyConnSender {
                 // 使用标准端口和原始 Annex B 载荷；不声明官方 iOS RV 的 phoneOs 字段。
                 let info = try JSONSerialization.data(withJSONObject: ["phoneType": "iPhone", "phoneName": "TDS Car Kit", "packageName": "local.tds.carkit", "supportFunction": 0, "token": 0] as [String: Any])
                 send(EasyConnWire.business(0x10011, info), id: id)
+            } else if command == 0x10630 {
+                guard packet.body.isEmpty else {
+                    send(EasyConnWire.business(0x80000020, Data("{\"errCode\":-2147483647}".utf8)), id: id)
+                    log("天气请求载荷不是标准空请求，未查询。"); return
+                }
+                send(EasyConnWire.business(0x10631), id: id)
+                guard !weatherPending else { log("天气请求已应答，合并正在进行的查询。"); return }
+                weatherPending = true
+                let run = generation
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.queue.sync(execute: { self.generation == run }) else { return }
+                    let complete: (Result<Data, Error>) -> Void = { [weak self] result in
+                        self?.queue.async { [weak self] in
+                            guard let self, self.generation == run else { return }
+                            self.weatherPending = false
+                            guard self.channels[id] != nil else { return }
+                            switch result {
+                            case .success(let body):
+                                guard body.count <= 65536, (try? JSONSerialization.jsonObject(with: body)) is [String: Any] else {
+                                    self.log("天气结果格式异常，未发送。"); return
+                                }
+                                self.send(EasyConnWire.business(0x20340, body), id: id)
+                                self.log("天气结果已提交发送 cmd=0x00020340 bytes=\(body.count)；仪表是否显示以实机为准。")
+                            case .failure(let error): self.log("天气查询失败：" + error.localizedDescription)
+                            }
+                        }
+                    }
+                    if let provider = self.onWeatherRequest { provider(complete) }
+                    else { complete(.failure(EasyConnWire.Failure.invalid("天气服务尚未初始化"))) }
+                }
             } else if command == 0x70000000 { send(EasyConnWire.business(0x70000001), id: id) }
             else if command != 0x70000001 {
                 let observation = EasyConnWire.observeBusiness(packet)
