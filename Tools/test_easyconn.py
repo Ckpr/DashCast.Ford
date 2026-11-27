@@ -154,6 +154,24 @@ try:
             assert data.recv(1) == b''
         close_all()
     print('PASS: malformed request disconnect, cleanup and explicit restart/reconnect')
+    # A real receiver may send a control command in an unexpected phase. Keep
+    # rejecting it, but retain command/phase metadata and omit payload contents.
+    time.sleep(.5)
+    (root / 'command').write_text('restart')
+    invitation()
+    diagnostic_control = connect(10921)
+    private_marker = b'PRIVATE_BODY_MUST_NOT_BE_LOGGED_123'
+    diagnostic_control.sendall(struct.pack('<HHI', 112, len(private_marker), 0) + private_marker)
+    assert diagnostic_control.recv(1) == b''
+    log_path = Path((root / 'command.logpath').read_text())
+    diagnostic_text = log_path.read_text(encoding='utf-8')
+    assert '控制命令或配置顺序不支持：cmd=0x0070' in diagnostic_text
+    assert 'phase=0 expected=0x0030' in diagnostic_text
+    assert '断开快照：' in diagnostic_text and 'lastCmd=0x00000070' in diagnostic_text
+    assert private_marker.decode() not in diagnostic_text
+    close_all()
+    print('PASS: out-of-order control rejection retains command/phase snapshot without logging payload')
+
     subprocess.run([sys.argv[1], '--decode', str(root / 'received.h264')], check=True, timeout=20)
 finally:
     close_all()

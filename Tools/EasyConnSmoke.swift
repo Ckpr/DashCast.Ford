@@ -105,6 +105,7 @@ enum EasyConnSmoke {
         print("PASS: single placeholder H264 keyframe decodes; all configured video sizes preserve their dimensions")
         if CommandLine.arguments.count < 3 { return }
         let commandPath = CommandLine.arguments[2]
+        try DiagnosticFileLog.shared.fileURL.path.write(toFile: commandPath + ".logpath", atomically: true, encoding: .utf8)
         sender.onLog = { print($0) }
         var produceFrames = false
         // 先产生一张真实压缩帧，再保持静止；协商请求本身不产生新帧。

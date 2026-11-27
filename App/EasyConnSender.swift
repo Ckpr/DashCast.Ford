@@ -13,6 +13,9 @@ final class EasyConnSender {
         var buffer = Data()
         var phase = 0
         var pending = 0
+        var receivedPackets = 0
+        var lastCommand: UInt32?
+        var lastBodyLength = 0
         init(_ connection: NWConnection, port: UInt16) { self.connection = connection; self.port = port }
     }
     private let queue = DispatchQueue(label: "TDSCarKit.easyConn", qos: .userInitiated)
@@ -58,6 +61,7 @@ final class EasyConnSender {
                 self.host = try EasyConnInvitation.ipv4(host)
                 guard invitationPort > 0 else { throw EasyConnWire.Failure.invalid("仪表邀请端口无效") }
                 self.invitationPort = invitationPort
+                self.log("连接诊断：仪表目标=\(self.host):\(invitationPort)，手机监听=10922/10921/10920，进程=\(ProcessInfo.processInfo.processIdentifier)，会话=\(self.generation.uuidString.prefix(8))")
                 self.setConnectionState(.connecting)
                 let run = self.generation
                 self.status("正在准备手机投屏端口…", running: true)
@@ -83,6 +87,9 @@ final class EasyConnSender {
     }
     func stop() { queue.async { [weak self] in self?.stopOnQueue(); self?.status("仪表已断开", running: false) } }
     private func stopOnQueue() {
+        if !listeners.isEmpty || !channels.isEmpty {
+            log("发起连接清理：监听端口=\(listeners.keys.sorted())，反向通道=\(channels.count)，邀请连接=\(invitation != nil)")
+        }
         generation = UUID(); configurationID = UUID()
         setConnectionState(.disconnected)
         heartbeat?.cancel(); heartbeat = nil
@@ -115,7 +122,22 @@ final class EasyConnSender {
         DiagnosticFileLog.shared.append("[亿连] " + message)
         DispatchQueue.main.async { [weak self] in self?.onLog?("亿连：" + message) }
     }
+    /// 只记录包头元数据和有限的协商状态，不输出业务正文、密钥或视频载荷。
+    private func channelDiagnostic(_ id: UUID, _ channel: Channel) -> String {
+        let command = channel.lastCommand.map { String(format: "0x%08X", $0) } ?? "无"
+        return "channel=\(id.uuidString.prefix(8)) port=\(channel.port) phase=\(channel.phase) packets=\(channel.receivedPackets) lastCmd=\(command) lastBytes=\(channel.lastBodyLength) buffered=\(channel.buffer.count)"
+    }
+    private func expectedControlCommand(_ phase: Int) -> String {
+        switch phase {
+        case 0: return "0x0030 版本协商"
+        case 1: return "0x0010 视频配置"
+        case 2: return "0x0070 启动视频"
+        default: return "控制协商已完成；拉帧应使用 10920/0x0072"
+        }
+    }
     private func fail(_ message: String) {
+        let channels = self.channels.sorted { $0.value.port < $1.value.port }.map { channelDiagnostic($0.key, $0.value) }.joined(separator: "；")
+        log("断开快照：会话=\(generation.uuidString.prefix(8)) target=\(host):\(invitationPort) accepted=\(accepted) started=\(started) capture=\(capture != nil) readyPorts=\(ready.sorted())；\(channels.isEmpty ? "无反向通道" : channels)")
         RuntimeDiagnostics.shared.record("亿连会话结束 uptime=\(ProcessInfo.processInfo.systemUptime)：\(message)")
         stopOnQueue(); log(message); status(message, running: false, summary: "连接异常")
     }
@@ -151,6 +173,7 @@ final class EasyConnSender {
                 if let data { self.invitationBuffer.append(data) }
                 guard self.invitationBuffer.count <= 65536 else { throw EasyConnWire.Failure.invalid("邀请应答过长") }
                 if let packet = try EasyConnWire.next(&self.invitationBuffer, business: true) {
+                    self.log(String(format: "邀请应答 cmd=0x%08X bytes=%d", packet.command, packet.body.count))
                     let json = try JSONSerialization.jsonObject(with: packet.body) as? [String: Any]
                     guard packet.command == 0x70000011, json?["status"] as? Bool == true else { throw EasyConnWire.Failure.invalid("仪表拒绝了连接邀请") }
                     self.accepted = true; connection.cancel(); self.invitation = nil
@@ -168,7 +191,7 @@ final class EasyConnSender {
         connection.stateUpdateHandler = { [weak self] state in
             guard let self, self.generation == run else { return }
             if case .ready = state {
-                self.log("仪表已连接手机端口 \(port)")
+                self.log("仪表已连接手机端口 \(port)，对端=\(connection.endpoint)，channel=\(id.uuidString.prefix(8))，初始 phase=0")
                 if port == 10920 && self.started { self.setConnectionState(.connected) }
                 self.read(id, run: run)
             }
@@ -188,13 +211,27 @@ final class EasyConnSender {
                 }
                 if done || error != nil { self.fail("通道 \(channel.port) 已断开；请重新开始连接。") }
                 else { self.read(id, run: run) }
-            } catch { self.fail(error.localizedDescription) }
+            } catch {
+                let headerLength = channel.port == 10922 ? 16 : 8
+                let header = channel.buffer.count >= headerLength
+                    ? channel.buffer.prefix(headerLength).map { String(format: "%02X", $0) }.joined(separator: " ") : "不足完整包头"
+                self.log("通道解析或处理失败：\(self.channelDiagnostic(id, channel))，pendingHeader=\(header)，原因=\(error.localizedDescription)")
+                self.fail(error.localizedDescription)
+            }
         }
     }
     private func send(_ data: Data, id: UUID) {
         guard let channel = channels[id] else { return }
         guard channel.pending + data.count <= 8 * 1024 * 1024 else { fail("仪表读取过慢，发送队列已清理，请重新连接。"); return }
         channel.pending += data.count
+        if channel.port == 10921, data.count >= 8 {
+            log(String(format: "控制应答排队 channel=%@ port=%d phase=%d cmd=0x%04X bytes=%u", String(id.uuidString.prefix(8)), Int(channel.port), channel.phase, EasyConnWire.integer(data, 0, 2), EasyConnWire.integer(data, 2, 2)))
+        } else if channel.port == 10922, data.count >= 16 {
+            let command = EasyConnWire.integer(data, 0)
+            if [UInt32(0x10001), 0x10011, 0x20001].contains(command) {
+                log(String(format: "业务握手应答排队 channel=%@ phase=%d cmd=0x%08X bytes=%d", String(id.uuidString.prefix(8)), channel.phase, command, data.count - 16))
+            }
+        }
         let run = generation
         channel.connection.send(content: data, completion: .contentProcessed { [weak self] error in
             guard let self, self.generation == run else { return }
@@ -205,6 +242,20 @@ final class EasyConnSender {
     private func handle(_ packet: EasyConnWire.Packet, id: UUID) throws {
         guard let channel = channels[id] else { return }
         let command = packet.command
+        channel.receivedPackets += 1; channel.lastCommand = command; channel.lastBodyLength = packet.body.count
+        let previousPhase = channel.phase
+        defer {
+            if channel.phase != previousPhase {
+                log("协商阶段变化：channel=\(id.uuidString.prefix(8)) port=\(channel.port) phase=\(previousPhase) → \(channel.phase)")
+            }
+        }
+        if channel.port == 10921 {
+            log(String(format: "控制协商收包 channel=%@ port=%d phase=%d cmd=0x%04X bytes=%d expected=%@", String(id.uuidString.prefix(8)), Int(channel.port), channel.phase, command, packet.body.count, expectedControlCommand(channel.phase)))
+        } else if channel.port == 10922 && (channel.phase == 0 || command == 0x10010) {
+            log(String(format: "业务握手收包 channel=%@ phase=%d cmd=0x%08X bytes=%d", String(id.uuidString.prefix(8)), channel.phase, command, packet.body.count))
+        } else if channel.port == 10920 && channel.receivedPackets == 1 {
+            log(String(format: "首次视频拉帧 channel=%@ cmd=0x%04X bytes=%d started=%@ capture=%@", String(id.uuidString.prefix(8)), command, packet.body.count, String(started), String(capture != nil)))
+        }
         if channel.port == 10922 {
             if channel.phase == 0 {
                 guard command == 0x10000 || command == 0x20000 else { throw EasyConnWire.Failure.invalid("业务握手顺序错误") }
@@ -235,6 +286,9 @@ final class EasyConnSender {
             if command == 48, channel.phase == 0 {
                 channel.phase = 1; send(EasyConnWire.control(49, EasyConnWire.little(5002) + EasyConnWire.little(1)), id: id)
             } else if command == 16, channel.phase == 1 {
+                if packet.body.count == 32 {
+                    log("视频配置字段：width=\(EasyConnWire.integer(packet.body, 0, 2)) height=\(EasyConnWire.integer(packet.body, 2, 2)) fps=\(EasyConnWire.integer(packet.body, 4)) encoder=\(EasyConnWire.integer(packet.body, 8)) bitrate=\(EasyConnWire.integer(packet.body, 20))")
+                }
                 let config = try EasyConnWire.Capture(packet.body)
                 capture = config; configurationID = UUID(); h264 = []; h264Bytes = 0; awaitingKeyframe = true
                 if !startupGOP.isEmpty {
@@ -252,7 +306,10 @@ final class EasyConnSender {
             } else if command == 112, channel.phase == 2 {
                 started = true; channel.phase = 3; send(EasyConnWire.control(113), id: id)
                 status("已协商，等待仪表拉取真实 CarPlay 视频…")
-            } else { throw EasyConnWire.Failure.invalid("控制命令或配置顺序不支持") }
+            } else {
+                let detail = String(format: "cmd=0x%04X bytes=%d phase=%d expected=%@", command, packet.body.count, channel.phase, expectedControlCommand(channel.phase))
+                throw EasyConnWire.Failure.invalid("控制命令或配置顺序不支持：" + detail)
+            }
         } else {
             guard command == 114, packet.body.isEmpty, started, capture != nil else { throw EasyConnWire.Failure.invalid("视频请求需在协商启动之后") }
             let frame = h264.reduce(into: Data()) { $0.append($1) }; h264 = []; h264Bytes = 0
