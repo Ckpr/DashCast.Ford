@@ -8,8 +8,8 @@ struct ReceiverConfiguration {
     var ssid: String
     var password: String
     var port: UInt16 = 7000
-    var width = 1280
-    var height = 720
+    var width = InstrumentVideoProfile.width
+    var height = InstrumentVideoProfile.height
     var wifiChannel: UInt8 = 36
     var squareCarPlay = false
     // 本机模式只接收视频，音乐仍由 iPhone 输出；不声明虚拟 CarPlay 音频接收能力。

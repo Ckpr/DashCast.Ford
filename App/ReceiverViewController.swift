@@ -290,13 +290,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             let value = try value.validated(requireInstrument: true)
             instrumentState = .connecting; refreshButtons()
             let request = instrumentRequest
-            if running { easyConn.start(host: value.host, invitationPort: invitationPort); return }
+            if running { easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: value.resolution.dimensions.width, sourceHeight: value.resolution.dimensions.height); return }
             preparePlaceholder { [weak self] result in
                 guard let self, self.instrumentRequest == request else { return }
                 switch result {
                 case .success(let frame):
                     if !self.running { self.easyConn.enqueuePlaceholder(frame) }
-                    self.easyConn.start(host: value.host, invitationPort: invitationPort)
+                    self.easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: value.resolution.dimensions.width, sourceHeight: value.resolution.dimensions.height)
                 case .failure(let error):
                     self.log("未开启占位画面准备失败：\(error.localizedDescription)")
                     self.instrumentAttemptFailed()

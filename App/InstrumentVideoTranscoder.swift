@@ -1,0 +1,139 @@
+import Foundation
+import AVFoundation
+import VideoToolbox
+import CoreImage
+import CoreGraphics
+
+/// 在发送队列串行调用：解码原始 H.264，等比缩放并重新编码为仪表专用 Baseline 码流。
+final class InstrumentVideoTranscoder {
+    private final class DecodedFrame {
+        var status: OSStatus = noErr
+        var image: CVPixelBuffer?
+    }
+    private final class EncodedFrame {
+        let signal = DispatchSemaphore(value: 0)
+        var status: OSStatus = noErr
+        var sample: CMSampleBuffer?
+    }
+    private var decoder: VTDecompressionSession?
+    private var encoder: VTCompressionSession?
+    private var inputFormat: CMFormatDescription?
+    private var epoch: CMTime?
+    private var lastOutputTime: CMTime?
+    private var forceIDR = true
+    private(set) var needsInputKeyframe = true
+    private lazy var context = CIContext(options: [.cacheIntermediates: false])
+
+    enum Failure: Error, LocalizedError {
+        case operation(String, OSStatus), unavailable(String)
+        var errorDescription: String? {
+            switch self {
+            case .operation(let name, let status): return "仪表视频转码 \(name) 失败：\(status)"
+            case .unavailable(let message): return "仪表视频转码：" + message
+            }
+        }
+    }
+    deinit { reset() }
+    func reset() {
+        if let decoder { VTDecompressionSessionInvalidate(decoder) }
+        if let encoder { VTCompressionSessionInvalidate(encoder) }
+        decoder = nil; encoder = nil; inputFormat = nil
+        epoch = nil; lastOutputTime = nil; forceIDR = true; needsInputKeyframe = true
+    }
+    func requestKeyframe() { forceIDR = true }
+
+    /// 始终先解码以保持参考帧链，仅在重新编码前按上限节流；不直接丢弃压缩 P 帧。
+    func process(_ sample: CMSampleBuffer, keyframe: Bool, forceOutput: Bool = false) throws -> (sample: CMSampleBuffer, keyframe: Bool)? {
+        guard let format = CMSampleBufferGetFormatDescription(sample) else { throw Failure.unavailable("输入缺少视频格式") }
+        if let previous = inputFormat, !CMFormatDescriptionEqual(previous, otherFormatDescription: format) {
+            reset()
+        }
+        guard !needsInputKeyframe || keyframe else { return nil }
+        if decoder == nil {
+            let attributes: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true]
+            let status = VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: format,
+                decoderSpecification: nil, imageBufferAttributes: attributes as CFDictionary,
+                outputCallback: nil, decompressionSessionOut: &decoder)
+            guard status == noErr else { throw Failure.operation("创建解码器", status) }
+            inputFormat = format
+        }
+        guard let decoder else { throw Failure.unavailable("解码器不可用") }
+        let decoded = DecodedFrame()
+        // 不启用异步解码，回调在 DecodeFrame 返回前完成。
+        let decodeStatus = VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, image, _, _ in
+            decoded.status = status; decoded.image = image
+        }
+        guard decodeStatus == noErr else { throw Failure.operation("解码输入", decodeStatus) }
+        guard decoded.status == noErr else { throw Failure.operation("解码输出", decoded.status) }
+        guard let image = decoded.image else { return nil }
+        needsInputKeyframe = false
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        if !forceOutput, let lastOutputTime,
+           CMTimeGetSeconds(CMTimeSubtract(now, lastOutputTime)) < 1.0 / Double(InstrumentVideoProfile.maximumFPS) {
+            return nil
+        }
+        if encoder == nil { try createEncoder() }
+        guard let encoder, let pool = VTCompressionSessionGetPixelBufferPool(encoder) else { throw Failure.unavailable("编码缓冲池不可用") }
+        var pixels: CVPixelBuffer?
+        let allocation = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixels)
+        guard allocation == kCVReturnSuccess, let pixels else { throw Failure.operation("分配编码画面", allocation) }
+        let width = InstrumentVideoProfile.width, height = InstrumentVideoProfile.height
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
+        let source = CIImage(cvPixelBuffer: image)
+        let scale = min(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
+        let resized = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let translated = resized.transformed(by: CGAffineTransform(translationX: (bounds.width - resized.extent.width) / 2 - resized.extent.minX,
+            y: (bounds.height - resized.extent.height) / 2 - resized.extent.minY))
+        let background = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: bounds)
+        context.render(translated.composited(over: background), to: pixels, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let origin = epoch ?? now
+        epoch = origin
+        let presentation = CMTimeSubtract(now, origin)
+        let duration = CMTime(value: 1, timescale: Int32(InstrumentVideoProfile.maximumFPS))
+        let result = EncodedFrame()
+        let properties = forceIDR ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+        let status = VTCompressionSessionEncodeFrame(encoder, imageBuffer: pixels, presentationTimeStamp: presentation,
+            duration: duration, frameProperties: properties, infoFlagsOut: nil) { status, _, sample in
+                result.status = status; result.sample = sample; result.signal.signal()
+            }
+        guard status == noErr else { throw Failure.operation("提交编码", status) }
+        let complete = VTCompressionSessionCompleteFrames(encoder, untilPresentationTimeStamp: presentation)
+        guard complete == noErr else { throw Failure.operation("完成编码", complete) }
+        guard result.signal.wait(timeout: .now() + 3) == .success else { throw Failure.unavailable("编码输出超时") }
+        guard result.status == noErr else { throw Failure.operation("编码输出", result.status) }
+        guard let output = result.sample else { return nil }
+        lastOutputTime = now; forceIDR = false
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(output, createIfNecessary: false) as? [[CFString: Any]]
+        let sync = attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool != true
+        return (output, sync)
+    }
+
+    private func createEncoder() throws {
+        let attributes: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey: InstrumentVideoProfile.width, kCVPixelBufferHeightKey: InstrumentVideoProfile.height,
+            kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true]
+        let status = VTCompressionSessionCreate(allocator: kCFAllocatorDefault, width: Int32(InstrumentVideoProfile.width),
+            height: Int32(InstrumentVideoProfile.height), codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
+            imageBufferAttributes: attributes as CFDictionary, compressedDataAllocator: nil, outputCallback: nil,
+            refcon: nil, compressionSessionOut: &encoder)
+        guard status == noErr, let encoder else { throw Failure.operation("创建编码器", status) }
+        // 预留少量码率给 Annex B 参数集和帧边界；网络协议自身仍有额外开销。
+        let byteLimit = max(1, InstrumentVideoProfile.bitrate * 99 / 100 / 8)
+        let limits = [NSNumber(value: byteLimit), NSNumber(value: 1)] as CFArray
+        let properties: [(CFString, CFTypeRef)] = [
+            (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue),
+            (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse),
+            (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_3_0),
+            (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: InstrumentVideoProfile.maximumFPS)),
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: InstrumentVideoProfile.maximumFPS)),
+            (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: InstrumentVideoProfile.bitrate)),
+            (kVTCompressionPropertyKey_DataRateLimits, limits)]
+        for (key, value) in properties {
+            let result = VTSessionSetProperty(encoder, key: key, value: value)
+            guard result == noErr else { throw Failure.operation("设置编码属性 \(key)", result) }
+        }
+        let prepared = VTCompressionSessionPrepareToEncodeFrames(encoder)
+        guard prepared == noErr else { throw Failure.operation("准备编码", prepared) }
+    }
+}

@@ -12,7 +12,7 @@ enum EasyConnSmoke {
     static let sender = EasyConnSender()
     static func main() throws {
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--decode" {
-            try decodeTransportedFrame(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])))
+            try decodeTransportedFrame(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])), expectedWidth: InstrumentVideoProfile.width, expectedHeight: InstrumentVideoProfile.height, checkCenter: true)
             return
         }
         try checkDiagnostics()
@@ -104,6 +104,22 @@ enum EasyConnSmoke {
         precondition(annex.suffix(6) == Data([0, 0, 0, 1, 0x09, 0xf0]), "streaming decoder must see an AU boundary before another picture arrives")
         precondition(annex.count > CMBlockBufferGetDataLength(CMSampleBufferGetDataBuffer(sample)!))
         VTCompressionSessionInvalidate(encoder)
+        let transcode = InstrumentVideoTranscoder()
+        var outputs = Data(); var outputCount = 0
+        let encodingStart = ProcessInfo.processInfo.systemUptime
+        for _ in 0..<20 {
+            if let output = try transcode.process(sample, keyframe: true) {
+                outputs.append(try EasyConnSender.annexB(output.sample, keyframe: output.keyframe))
+                outputCount += 1
+            }
+        }
+        let elapsed = ProcessInfo.processInfo.systemUptime - encodingStart
+        precondition(outputCount > 0 && outputCount <= Int(ceil(elapsed * Double(InstrumentVideoProfile.maximumFPS))) + 1)
+        precondition(outputs.count * 8 <= Int(Double(InstrumentVideoProfile.bitrate) * (elapsed + 1)))
+        precondition(outputs.count > 5 && outputs[4] & 31 == 7 && outputs[5] == 66, "Output must be H264 Baseline")
+        try decodeTransportedFrame(outputs, expectedWidth: 800, expectedHeight: 384, checkCenter: true)
+        transcode.reset()
+        print("PASS: real decode/resize/Baseline encode to 800x384, output frame limit and encoded rate budget")
         print("PASS: VideoToolbox compressed H264 sample converted to Annex B with SPS/PPS")
         let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 64 * 4,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -113,7 +129,7 @@ enum EasyConnSmoke {
         let placeholderBytes = try EasyConnSender.annexB(placeholder, keyframe: true)
         precondition(placeholderBytes != annex)
         try decodeTransportedFrame(placeholderBytes)
-        for (width, height) in [(1280,720),(1024,600),(800,480),(800,400),(640,480)] {
+        for (width, height) in [(800,384)] {
             let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             context.setFillColor(CGColor(gray: 0.9, alpha: 1))
@@ -121,7 +137,8 @@ enum EasyConnSmoke {
             let idle = try PlaceholderVideoFrame.encode(context.makeImage()!)
             let dimensions = CMVideoFormatDescriptionGetDimensions(CMSampleBufferGetFormatDescription(idle)!)
             precondition(dimensions.width == Int32(width) && dimensions.height == Int32(height))
-            _ = try EasyConnSender.annexB(idle, keyframe: true)
+            let payload = try EasyConnSender.annexB(idle, keyframe: true)
+            try decodeTransportedFrame(payload, expectedWidth: width, expectedHeight: height)
         }
         print("PASS: single placeholder H264 keyframe decodes; all configured video sizes preserve their dimensions")
         if CommandLine.arguments.count < 3 { return }
@@ -178,54 +195,84 @@ enum EasyConnSmoke {
         print("PASS: button collection validation, private-field omission, one-way/reply suppression and UTF-8 file logs beyond UI limits with concurrent writes")
     }
     /// 独立解码 TCP 实际收回的 Annex B 帧，验证 SPS/PPS 与 AVCC 转换后的位流。
-    static func decodeTransportedFrame(_ data: Data) throws {
+    static func decodeTransportedFrame(_ data: Data, expectedWidth: Int = 64, expectedHeight: Int = 64, checkCenter: Bool = false) throws {
         let marker = Data([0, 0, 0, 1])
         var units: [Data] = []; var offset = 0
         while offset < data.count {
-            guard data.subdata(in: offset..<min(offset + 4, data.count)) == marker else { fatalError("Missing Annex B marker") }
+            precondition(data.subdata(in: offset..<min(offset + 4, data.count)) == marker, "Missing Annex B marker")
             let begin = offset + 4
             let end = data.range(of: marker, in: begin..<data.count)?.lowerBound ?? data.count
             units.append(data.subdata(in: begin..<end)); offset = end
         }
-        let sps = units.first { $0.first! & 31 == 7 }!, pps = units.first { $0.first! & 31 == 8 }!
-        var format: CMVideoFormatDescription?
-        let status = sps.withUnsafeBytes { s in pps.withUnsafeBytes { p in
-            CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: kCFAllocatorDefault, parameterSetCount: 2,
-                parameterSetPointers: [s.bindMemory(to: UInt8.self).baseAddress!, p.bindMemory(to: UInt8.self).baseAddress!],
-                parameterSetSizes: [sps.count, pps.count], nalUnitHeaderLength: 4, formatDescriptionOut: &format)
-        } }
-        precondition(status == noErr)
-        var avcc = Data()
-        // 一个拉帧包可以合并多个 AU；独立解码检查取其中首个 IDR，不把多张图塞进一个 CMSampleBuffer。
-        let picture = units.first { $0.first! & 31 == 5 }!
-        for unit in [picture] {
-            let n = UInt32(unit.count)
-            avcc.append(Data([UInt8(truncatingIfNeeded: n >> 24), UInt8(truncatingIfNeeded: n >> 16), UInt8(truncatingIfNeeded: n >> 8), UInt8(truncatingIfNeeded: n)]))
-            avcc.append(unit)
+        var sps: Data?, pps: Data?, decoder: VTDecompressionSession?, activeSPS: Data?, activePPS: Data?
+        var picture: [Data] = []; var frames = 0, decoded = 0
+        defer { if let decoder { VTDecompressionSessionInvalidate(decoder) } }
+        func decodePicture() throws {
+            guard !picture.isEmpty else { return }
+            guard let sps, let pps else { fatalError("Missing SPS/PPS before picture") }
+            var format: CMVideoFormatDescription?
+            let status = sps.withUnsafeBytes { a in pps.withUnsafeBytes { b in
+                CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: kCFAllocatorDefault, parameterSetCount: 2,
+                    parameterSetPointers: [a.bindMemory(to: UInt8.self).baseAddress!, b.bindMemory(to: UInt8.self).baseAddress!],
+                    parameterSetSizes: [sps.count, pps.count], nalUnitHeaderLength: 4, formatDescriptionOut: &format)
+            } }
+            precondition(status == noErr && format != nil)
+            let changed = activeSPS != sps || activePPS != pps
+            if changed {
+                if let decoder { VTDecompressionSessionInvalidate(decoder) }
+                let attributes = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA] as CFDictionary
+                precondition(VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: format!, decoderSpecification: nil,
+                    imageBufferAttributes: attributes, outputCallback: nil, decompressionSessionOut: &decoder) == noErr)
+                activeSPS = sps; activePPS = pps
+            }
+            var avcc = Data()
+            for unit in picture {
+                let n = UInt32(unit.count)
+                avcc.append(Data([UInt8(truncatingIfNeeded: n >> 24), UInt8(truncatingIfNeeded: n >> 16), UInt8(truncatingIfNeeded: n >> 8), UInt8(truncatingIfNeeded: n)]))
+                avcc.append(unit)
+            }
+            var block: CMBlockBuffer?
+            precondition(CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: avcc.count,
+                blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: avcc.count, flags: 0, blockBufferOut: &block) == noErr)
+            precondition(avcc.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block!, offsetIntoDestination: 0, dataLength: avcc.count) } == noErr)
+            var sample: CMSampleBuffer?; var size = avcc.count
+            var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30), presentationTimeStamp: CMTime(value: Int64(frames), timescale: 30), decodeTimeStamp: .invalid)
+            precondition(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
+                sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample) == noErr)
+            frames += 1
+            let result = VTDecompressionSessionDecodeFrame(decoder!, sampleBuffer: sample!, flags: [], infoFlagsOut: nil) { status, _, pixels, _, _ in
+                precondition(status == noErr)
+                guard let pixels else { fatalError("Missing decoded frame") }
+                precondition(CVPixelBufferGetWidth(pixels) == expectedWidth && CVPixelBufferGetHeight(pixels) == expectedHeight)
+                if checkCenter {
+                    CVPixelBufferLockBaseAddress(pixels, .readOnly)
+                    let base = CVPixelBufferGetBaseAddress(pixels)!.assumingMemoryBound(to: UInt8.self)
+                    let index = (expectedHeight / 2) * CVPixelBufferGetBytesPerRow(pixels) + (expectedWidth / 2) * 4
+                    let brightness = Int(base[index]) + Int(base[index + 1]) + Int(base[index + 2])
+                    CVPixelBufferUnlockBaseAddress(pixels, .readOnly)
+                    precondition(brightness > 30 && brightness < 744, "Synthetic source was replaced by a black/white frame")
+                }
+                decoded += 1
+            }
+            precondition(result == noErr)
+            picture = []
         }
-        var block: CMBlockBuffer?
-        precondition(CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: avcc.count,
-            blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: avcc.count, flags: 0, blockBufferOut: &block) == noErr)
-        precondition(avcc.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block!, offsetIntoDestination: 0, dataLength: avcc.count) } == noErr)
-        var sample: CMSampleBuffer?; var size = avcc.count
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30), presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
-        precondition(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
-            sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample) == noErr)
-        var decoder: VTDecompressionSession?
-        precondition(VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: format!, decoderSpecification: nil,
-            imageBufferAttributes: nil, outputCallback: nil, decompressionSessionOut: &decoder) == noErr)
-        var decoded = false; var callbackStatus: OSStatus = 1
-        let completed = DispatchSemaphore(value: 0)
-        let result = VTDecompressionSessionDecodeFrame(decoder!, sampleBuffer: sample!, flags: [], infoFlagsOut: nil) { status, _, pixels, _, _ in
-            callbackStatus = status
-            if status == noErr, let pixels { decoded = CVPixelBufferGetWidth(pixels) == 64 && CVPixelBufferGetHeight(pixels) == 64 }
-            completed.signal()
+        for unit in units {
+            guard let first = unit.first else { continue }
+            switch first & 31 {
+            case 7: sps = unit
+            case 8: pps = unit
+            case 1, 5: picture.append(unit)
+            case 9: try decodePicture()
+            default: break
+            }
         }
-        VTDecompressionSessionFinishDelayedFrames(decoder!)
-        VTDecompressionSessionWaitForAsynchronousFrames(decoder!)
-        let delivered = completed.wait(timeout: .now() + 5)
-        precondition(result == noErr && delivered == .success && decoded, "TCP H264 frame did not decode: result=\(result), callback=\(callbackStatus)")
-        VTDecompressionSessionInvalidate(decoder!)
-        print("PASS: actual TCP Annex B payload decoded by VideoToolbox into a 64x64 video frame")
+        try decodePicture()
+        if let decoder {
+            VTDecompressionSessionFinishDelayedFrames(decoder)
+            VTDecompressionSessionWaitForAsynchronousFrames(decoder)
+        }
+        precondition(frames > 0 && decoded == frames, "Every transmitted picture must decode")
+        print("PASS: VideoToolbox decoded \(decoded) transmitted frame(s) at \(expectedWidth)x\(expectedHeight)")
     }
 }

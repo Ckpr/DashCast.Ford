@@ -135,7 +135,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             case 2: cell.textLabel?.text = "左右舵"; cell.accessoryView = drivingSide
             case 3:
                 cell.textLabel?.text = "CarPlay 分辨率"; cell.detailTextLabel?.text = draft.resolution.title
-                cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
+                cell.selectionStyle = .none
             default: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
             }
         } else if indexPath.section == 3 {
@@ -157,7 +157,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if purpose == .connect { if indexPath.section == 1 { save() }; return }
-        if indexPath.section == 2 && indexPath.row == 3 { selectResolution(at: indexPath) }
         if indexPath.section == 4 { beginLearning(InstrumentButtonAction.allCases[indexPath.row]) }
     }
     private func beginLearning(_ action: InstrumentButtonAction) {
@@ -201,25 +200,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         if let alert, alert.presentingViewController != nil {
             alert.dismiss(animated: true, completion: completion)
         } else { completion?() }
-    }
-    /// 选择请求的视频源尺寸；取消设置页时不会保存草稿。
-    private func selectResolution(at indexPath: IndexPath) {
-        view.endEditing(true)
-        let picker = UIAlertController(title: "CarPlay 分辨率", message: "保存后重新开启 CarPlay 生效。", preferredStyle: .actionSheet)
-        for resolution in InstrumentSettings.Resolution.allCases {
-            let title = resolution.title + (resolution == draft.resolution ? " ✓" : "")
-            picker.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
-                guard let self else { return }
-                self.draft.resolution = resolution
-                self.tableView.reloadRows(at: [indexPath], with: .none)
-            })
-        }
-        picker.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let popover = picker.popoverPresentationController {
-            popover.sourceView = tableView
-            popover.sourceRect = tableView.rectForRow(at: indexPath)
-        }
-        present(picker, animated: true)
     }
     private func currentAudioOutput() -> String {
         let names = AVAudioSession.sharedInstance().currentRoute.outputs.map { port -> String in

@@ -3,22 +3,9 @@ import Foundation
 /// 手动连接、设置和扫码共用的配置；密码单独保存到钥匙串。
 struct InstrumentSettings: Equatable {
     enum Resolution: String, CaseIterable {
-        case hd = "1280x720"
-        case wide = "1024x600"
-        case wvga = "800x480"
-        case wideInstrument = "800x400"
-        case vga = "640x480"
-
-        var dimensions: (width: Int, height: Int) {
-            switch self {
-            case .hd: return (1280, 720)
-            case .wide: return (1024, 600)
-            case .wvga: return (800, 480)
-            case .wideInstrument: return (800, 400)
-            case .vga: return (640, 480)
-            }
-        }
-        var title: String { "\(dimensions.width) × \(dimensions.height)" }
+        case haojueInstrument = "800x384"
+        var dimensions: (width: Int, height: Int) { (InstrumentVideoProfile.width, InstrumentVideoProfile.height) }
+        var title: String { "800 × 384" }
     }
     var ssid: String
     var password: String
@@ -34,7 +21,7 @@ struct InstrumentSettings: Equatable {
     var instrumentName: String = ""
     var buttonBindings = InstrumentButtonBindings()
     var rightHandDrive: Bool = false
-    var resolution: Resolution = .hd
+    var resolution: Resolution = .haojueInstrument
     var passwordIsKnown: Bool
 
     static func load() throws -> InstrumentSettings {
@@ -45,6 +32,9 @@ struct InstrumentSettings: Equatable {
     }
     static func preferences() -> InstrumentSettings {
         let defaults = UserDefaults.standard
+        if defaults.string(forKey: "carPlayResolution") != Resolution.haojueInstrument.rawValue {
+            defaults.set(Resolution.haojueInstrument.rawValue, forKey: "carPlayResolution")
+        }
         let ssid = defaults.string(forKey: "wifiSSID") ?? ""
         return InstrumentSettings(ssid: ssid, password: "", host: defaults.string(forKey: "easyConnHost") ?? "",
             keepBackground: defaults.bool(forKey: "keepLocalConnectionInBackground"),
@@ -58,7 +48,7 @@ struct InstrumentSettings: Equatable {
             instrumentName: defaults.string(forKey: "instrumentName") ?? "",
             buttonBindings: InstrumentButtonBindings(data: defaults.data(forKey: "instrumentButtonBindings")),
             rightHandDrive: defaults.object(forKey: "rightHandDrive") as? Bool ?? false,
-            resolution: Resolution(rawValue: defaults.string(forKey: "carPlayResolution") ?? "") ?? .hd,
+            resolution: Resolution(rawValue: defaults.string(forKey: "carPlayResolution") ?? "") ?? .haojueInstrument,
             passwordIsKnown: false)
     }
     static var empty: InstrumentSettings {

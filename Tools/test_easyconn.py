@@ -88,19 +88,14 @@ try:
         # control packet, with no preceding 0x0030 version query.
 
         config = bytearray(32)
-        struct.pack_into('<HH', config, 0, 1280 if run else 800, 720 if run else 480)
-        struct.pack_into('<I', config, 4, 30 if run else 0)
+        struct.pack_into('<HHI', config, 0, 800, 384, 0)
         struct.pack_into('<I', config, 8, 2)
-        struct.pack_into('<HHI', config, 16, 40, 60000, 4_000_000 if run else 2000)
+        struct.pack_into('<HHI', config, 16, 40, 60000, 4_194_304)
         if run == 2:
-            # Use the observed cluster geometry/quality and exercise SDK-defined
-            # capability bytes instead of requiring entire words to be zero.
-            struct.pack_into('<HHI', config, 0, 800, 384, 0)
             struct.pack_into('<I', config, 12, 2)
-            struct.pack_into('<I', config, 20, 4_194_304)
             config[24:32] = bytes([9, 1, 1, 0, 0, 1, 7, 0])
         actual = control(control_stream, 16, config)
-        assert struct.unpack('<IHH', actual[:8]) == (2, 64, 64)
+        assert struct.unpack('<IHH', actual[:8]) == (2, 800, 384)
         assert actual[8:] == (b'\x00' if run == 2 else b''), 'Only base protocol support may be advertised'
         assert control(control_stream, 64) == b'', 'Heartbeat must preserve configured phase'
         if run == 2:
@@ -139,6 +134,7 @@ try:
         data.sendall(struct.pack('<HHI', 114, 0, 0))
         assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Placeholder must only be sent once'
 
+        (root / 'received.h264').write_bytes(startup)
         (root / 'command').write_text('animate')
         frames = 0
         deadline = time.monotonic() + 8
@@ -149,15 +145,22 @@ try:
             if frame:
                 assert frame.startswith(b'\x00\x00\x00\x01')
                 types = [nal[0] & 31 for nal in frame.split(b'\x00\x00\x00\x01') if nal]
-                assert 7 in types and 8 in types and 5 in types
+                assert types.count(9) == 1, 'One pull must contain exactly one access unit'
+                assert any(t in (1, 5) for t in types)
+                if 5 in types:
+                    assert 7 in types and 8 in types
                 frames += 1
-                (root / 'received.h264').write_bytes(frame)
+                with (root / 'received.h264').open('ab') as output:
+                    output.write(frame)
             time.sleep(.1)
         (root / 'command').write_text('idle')
         time.sleep(.5)
         data.sendall(struct.pack('<HHI', 114, 0, 0))
         idle = exact(data, struct.unpack('<I', exact(data, 4))[0])
-        assert idle == startup, 'Stopping the source must replace stale frames with the cached placeholder'
+        assert idle, 'Stopping the source must supply a newly encoded placeholder'
+        idle_path = root / f'idle-{run}.h264'
+        idle_path.write_bytes(idle)
+        subprocess.run([sys.argv[1], '--decode', str(idle_path)], check=True, timeout=20)
         data.sendall(struct.pack('<HHI', 114, 0, 0))
         assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Idle frame was repeated'
         print(f'PASS: cycle {run + 1}: placeholder -> live keyframes -> single placeholder on the same connection')

@@ -27,9 +27,11 @@ enum InstrumentSettingsSmoke {
         precondition(!InstrumentSettings.preferences().silentAudioKeepAlive, "explicit opt-out must survive reload")
         defaults.set(true, forKey: "silentAudioKeepAlive")
         precondition(InstrumentSettings.preferences().silentAudioKeepAlive)
-        precondition(InstrumentSettings.preferences().resolution == .hd)
+        precondition(InstrumentSettings.preferences().resolution == .haojueInstrument)
+        defaults.set("1280x720", forKey: "carPlayResolution")
+        precondition(InstrumentSettings.preferences().resolution == .haojueInstrument, "legacy resolution must migrate to fixed cluster geometry")
         defaults.set("invalid", forKey: "carPlayResolution")
-        precondition(InstrumentSettings.preferences().resolution == .hd)
+        precondition(InstrumentSettings.preferences().resolution == .haojueInstrument)
         let invitation = try EasyConnInvitation(payload: "http://192.168.70.72/connect?action=wifi&ssid=Test&pwd=&ip=192.168.70.72")
         let carQR = try EasyConnInvitation(payload: "http://www.carbit.com.cn/downsdk/767/768/_sdk?modelid=66660798&action=9&ssid=DIRECT-go-Test&pwd=12345678&name=HJ-Sync-Test")
         var previousNetwork = InstrumentSettings.empty.applying(invitation)
@@ -115,6 +117,9 @@ enum InstrumentSettingsSmoke {
             }
         }
         let iconsURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App/CarPlayIcons")
+        precondition(InstrumentSettings.Resolution(rawValue: "800x384") == .haojueInstrument)
+        precondition(InstrumentSettings.Resolution.haojueInstrument.dimensions.width == 800)
+        precondition(InstrumentSettings.Resolution.haojueInstrument.dimensions.height == 384)
         for resolution in InstrumentSettings.Resolution.allCases {
             var settings = InstrumentSettings.empty
             settings.resolution = resolution
