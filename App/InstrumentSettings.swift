@@ -36,6 +36,23 @@ struct InstrumentSettings: Equatable {
             }
         }
     }
+    enum AuthMode: String, CaseIterable {
+        case localFiles = "local"
+        case remoteMFi = "remote"
+
+        var title: String {
+            switch self {
+            case .localFiles: return "本地文件（Identity 目录）"
+            case .remoteMFi: return "远程 MFi 服务（xcertplay）"
+            }
+        }
+        var shortTitle: String {
+            switch self {
+            case .localFiles: return "本地文件"
+            case .remoteMFi: return "远程 MFi"
+            }
+        }
+    }
     var ssid: String
     var password: String
     var host: String
@@ -54,6 +71,10 @@ struct InstrumentSettings: Equatable {
     var negotiatedWidth: Int = 0
     var negotiatedHeight: Int = 0
     var forwardHeadUnitTouch: Bool = true
+    var authMode: AuthMode = .localFiles
+    var remoteMFiURL: String = ""
+    var remoteMFiToken: String = ""
+    var remoteMFiTokenDirty: Bool = false
     static let weatherCacheOptions = [5, 10, 30, 60]
     var weatherCacheMinutes: Int = 30
     var carPlayPort: UInt16 = 7000
@@ -80,6 +101,8 @@ struct InstrumentSettings: Equatable {
         var value = preferences()
         let password = try WiFiCredentials.password(for: value.ssid)
         value.password = password ?? ""; value.passwordIsKnown = password != nil
+        value.remoteMFiToken = (try? RemoteMFiCredentials.token()) ?? ""
+        value.remoteMFiTokenDirty = false
         return value
     }
     static func preferences() -> InstrumentSettings {
@@ -106,6 +129,10 @@ struct InstrumentSettings: Equatable {
             negotiatedWidth: validNegotiated ? (negotiatedW & ~1) : 0,
             negotiatedHeight: validNegotiated ? (negotiatedH & ~1) : 0,
             forwardHeadUnitTouch: defaults.object(forKey: "forwardHeadUnitTouch") as? Bool ?? true,
+            authMode: AuthMode(rawValue: defaults.string(forKey: "carPlayAuthMode") ?? "") ?? .localFiles,
+            remoteMFiURL: defaults.string(forKey: "remoteMFiServerURL") ?? "",
+            remoteMFiToken: "",
+            remoteMFiTokenDirty: false,
             weatherCacheMinutes: weatherCacheOptions.contains(defaults.integer(forKey: "weatherCacheMinutes")) ? defaults.integer(forKey: "weatherCacheMinutes") : 30,
             carPlayPort: UInt16(exactly: defaults.integer(forKey: "carPlayPort")).flatMap { $0 > 0 ? $0 : nil } ?? 7000,
             passwordIsKnown: false)
@@ -136,6 +163,11 @@ struct InstrumentSettings: Equatable {
             throw ConfigurationError("请输入 Wi-Fi 名称。")
         }
         if requireInstrument && value.host.isEmpty && !discoverInstrument { throw ConfigurationError("请输入仪表的 IPv4 地址。") }
+        value.remoteMFiURL = value.remoteMFiURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.authMode == .remoteMFi || !value.remoteMFiURL.isEmpty {
+            do { value.remoteMFiURL = try RemoteMFiIdentity.validatedServerURL(value.remoteMFiURL) }
+            catch { throw ConfigurationError(error.localizedDescription) }
+        }
         guard carPlayPort > 0 else { throw ConfigurationError("CarPlay 控制端口必须在 1～65535 之间。") }
         guard Self.weatherCacheOptions.contains(weatherCacheMinutes) else { throw ConfigurationError("天气缓存时间必须是 5、10、30 或 60 分钟。") }
         guard (1...196).contains(wifiChannel) else { throw ConfigurationError("Wi-Fi 信道必须在 1～196 之间。") }
@@ -149,6 +181,11 @@ struct InstrumentSettings: Equatable {
             try WiFiCredentials.save(value.password, for: value.ssid)
             value.passwordIsKnown = true
         } else { value.passwordIsKnown = false }
+        if value.remoteMFiTokenDirty {
+            try RemoteMFiCredentials.save(value.remoteMFiToken)
+            value.remoteMFiToken = value.remoteMFiToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            value.remoteMFiTokenDirty = false
+        }
         let defaults = UserDefaults.standard
         defaults.set(value.ssid, forKey: "wifiSSID")
         defaults.set(value.host, forKey: "easyConnHost")
@@ -165,6 +202,8 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.rightHandDrive, forKey: "rightHandDrive")
         defaults.set(value.resolution.rawValue, forKey: "carPlayResolution")
         defaults.set(value.forwardHeadUnitTouch, forKey: "forwardHeadUnitTouch")
+        defaults.set(value.authMode.rawValue, forKey: "carPlayAuthMode")
+        defaults.set(value.remoteMFiURL, forKey: "remoteMFiServerURL")
         defaults.set(value.weatherCacheMinutes, forKey: "weatherCacheMinutes")
         defaults.set(Int(value.carPlayPort), forKey: "carPlayPort")
         return value

@@ -1,7 +1,7 @@
 DashCast.Haojue derives from thomasdye12/tds-car-kit. See NOTICE for migration provenance.
 
-MFiSAP.swift and Pairing.swift adapt the accessory authentication message layout and cryptographic
-construction from PlayPort's MfiSapAuthSetup.kt, PairVerify.kt and ControlCipher.kt, originating in DiPlay/xcertplay:
+MFiSAP.swift, AccessoryIdentity.swift (RemoteMFiIdentity) and Pairing.swift adapt the accessory authentication message layout, Remote MFI HTTP client and cryptographic
+construction from PlayPort / DiPlay / xcertplay (MfiSapAuthSetup.kt, RemoteMfiAuthenticationClient.kt, PairVerify.kt, ControlCipher.kt):
 https://github.com/youcci/playport
 https://github.com/shihabal3amri/DiPlay
 https://github.com/shilapi/xcertplay

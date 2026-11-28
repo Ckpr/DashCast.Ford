@@ -20,7 +20,7 @@ final class NativeReceiver {
     var onFailure: ((String) -> Void)?
     var onVehicleUIRequested: (() -> Void)?
 
-    func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, advertise: Bool = true) {
+    func start(configuration: ReceiverConfiguration, identity: AccessoryAuthenticating, advertise: Bool = true) {
         queue.async { [weak self] in
             guard let self else { return }
             self.stopOnQueue()
@@ -40,7 +40,7 @@ final class NativeReceiver {
             self.listen(configuration: configuration, identity: identity, port: configuration.port)
         }
     }
-    private func listen(configuration: ReceiverConfiguration, identity: AccessoryIdentity, port: UInt16?) {
+    private func listen(configuration: ReceiverConfiguration, identity: AccessoryAuthenticating, port: UInt16?) {
         let generation = self.generation
         do {
             let candidate = try NWListener(using: .tcp, on: port.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any)
@@ -155,7 +155,7 @@ final class NativeReceiver {
         }
     }
     private func receive(_ connection: NWConnection, id: UUID, state: SessionState,
-                         configuration: ReceiverConfiguration, identity: AccessoryIdentity) {
+                         configuration: ReceiverConfiguration, identity: AccessoryAuthenticating) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 32768) { [weak self] data, _, complete, error in
             guard let self, self.connections[id] != nil else { return }
             do {
@@ -193,7 +193,7 @@ final class NativeReceiver {
         }
     }
     private func respond(_ request: RTSPRequest, state: SessionState, configuration: ReceiverConfiguration,
-                         identity: AccessoryIdentity) throws -> RTSPResponse {
+                         identity: AccessoryAuthenticating) throws -> RTSPResponse {
         switch (request.method, request.target.components(separatedBy: "?")[0]) {
         case ("OPTIONS", _): return RTSPResponse()
         case ("SETUP", _):

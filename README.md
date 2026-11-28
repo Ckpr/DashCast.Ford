@@ -16,6 +16,7 @@
 - **宽屏显示比例适配**：大屏 CarPlay 按约 155 PPI 动态计算物理宽高，在 27 英寸半屏下呈现更舒适的 2x 布局比例；小屏仪表保持原 180 mm 基准。
 - **车机触控回传**：解析亿连 `0x40010` 单指触控事件，按等比缩放区域反向映射至 CarPlay HID 坐标，并在设置中提供开关（默认开启）。
 - **本机画面预览与连接引导**：首页直接展示本机 CarPlay 画面预览、实时握手状态与错误提示、4 步可视化连接引导，以及点击预览区/按钮进入横屏全屏操控。
+- **兼容 xcertplay Remote MFI 远程认证**：支持在「设置 → CarPlay 认证（MFi）」中切换**远程 MFi 服务**（兼容 `shilapi/xcertplay` 的 `GET /mfi/certificate`、`POST /mfi/sign`、`POST /mfi/reset`、可选 Bearer Token、MFI v2/v3 与 BAA 证书，内置连通性测试）或**本地文件**模式。
 
 ## 其他功能
 
@@ -27,7 +28,9 @@
 ## 连接步骤
 
 1. **安装应用**：从 GitHub Actions 下载未签名 IPA 并自签安装（建议保留 `TDSCarKitActivity.appex` 扩展）。
-2. **准备认证文件（开启本机 CarPlay 需要）**：将自备的 `certificate.p7b`、`leaf.cer`、`private.x963` 放入 iPhone「文件 App → 我的 iPhone → ford carplay → `Identity`」目录后返回应用。
+2. **配置 MFi 认证（开启本机 CarPlay 需要，两种方式任选其一）**：
+   - **远程 MFi 服务（xcertplay API）**：在「设置 → CarPlay 认证（MFi）」选择「远程 MFi 服务」，填写服务地址和可选 Bearer Token，点击「测试远程认证连接」确认通过。
+   - **本地文件**：将自备的 `certificate.p7b`、`leaf.cer`、`private.x963` 放入 iPhone「文件 App → 我的 iPhone → ford carplay → `Identity`」目录后返回应用。
 3. **连接车机网络与蓝牙**：在蒙迪欧车机以分屏/半屏模式打开无线亿连；iPhone 连接车机 Wi-Fi 并授予本地网络权限，蓝牙连接车机以输出音频。
 4. **连接车机并开启 CarPlay**：在 App 扫码或设置中保存 Wi-Fi 名称与密码（IP 可留空自动发现），点击「连接车机」后车机将显示占位画面；点击「开启CarPlay」即可在本机预览并同步投屏到车机（暂未放入认证文件时，也可先完成车机连接以验证亿连通道与分辨率）。
 

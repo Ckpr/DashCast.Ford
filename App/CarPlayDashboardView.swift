@@ -4,6 +4,7 @@ import UIKit
 final class CarPlayDashboardView: UIView {
     struct GuideState {
         let identityReady: Bool
+        let usingRemoteAuth: Bool
         let networkConfigured: Bool
         let headUnitConnected: Bool
         let carPlayRunning: Bool
@@ -129,8 +130,12 @@ final class CarPlayDashboardView: UIView {
             completed: state.identityReady,
             active: !state.identityReady,
             detail: state.identityReady
-                ? "认证三件套已校验通过，可随时开启本机 CarPlay。"
-                : "将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → ford carplay → Identity」后返回本页。暂未放入时也可跳过本步，直接测车机亿连通道。"
+                ? (state.usingRemoteAuth
+                    ? "已配置远程 MFi 认证服务（xcertplay API），可随时开启本机 CarPlay。"
+                    : "本地认证文件已校验通过，可随时开启本机 CarPlay。")
+                : (state.usingRemoteAuth
+                    ? "请在「设置 → CarPlay 认证（MFi）」填写远程 MFi 服务地址并测试连接；暂未配置时也可先点「连接车机」测试亿连通道。"
+                    : "在「设置 → CarPlay 认证（MFi）」配置 xcertplay 远程 MFi 服务，或将本地三件套放入「文件 App → 我的 iPhone → ford carplay → Identity」。")
         )
         guideSteps[1].configure(
             completed: state.headUnitConnected,
@@ -213,7 +218,7 @@ final class CarPlayDashboardView: UIView {
         title.textColor = UIColor(red: 0.11, green: 0.19, blue: 0.24, alpha: 1)
 
         let steps = [
-            DashboardGuideStepView(step: 1, title: "准备认证文件（开启 CarPlay 必需）"),
+            DashboardGuideStepView(step: 1, title: "配置 MFi 认证（远程服务或本地文件）"),
             DashboardGuideStepView(step: 2, title: "连接车机无线 Wi-Fi 与蓝牙"),
             DashboardGuideStepView(step: 3, title: "扫码或配置网络并连接车机"),
             DashboardGuideStepView(step: 4, title: "开启本机 CarPlay 并同步投屏")

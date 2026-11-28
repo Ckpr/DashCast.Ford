@@ -4,7 +4,7 @@ import Foundation
 enum InstrumentSettingsSmoke {
     static func run() throws {
         let defaults = UserDefaults.standard
-        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "negotiatedVideoWidth", "negotiatedVideoHeight", "forwardHeadUnitTouch", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
+        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "negotiatedVideoWidth", "negotiatedVideoHeight", "forwardHeadUnitTouch", "carPlayAuthMode", "remoteMFiServerURL", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
         let previous = keys.map { ($0, defaults.object(forKey: $0)) }
         defer {
             for (key, value) in previous {
@@ -209,6 +209,30 @@ enum InstrumentSettingsSmoke {
             precondition(InstrumentSettings.preferences().forwardHeadUnitTouch == forwardTouch)
             precondition(value.applying(invitation).forwardHeadUnitTouch == forwardTouch)
         }
+        defaults.removeObject(forKey: "carPlayAuthMode")
+        defaults.removeObject(forKey: "remoteMFiServerURL")
+        precondition(InstrumentSettings.preferences().authMode == .localFiles)
+        var remoteInvalid = InstrumentSettings.empty
+        remoteInvalid.authMode = .remoteMFi
+        remoteInvalid.remoteMFiURL = ""
+        precondition((try? remoteInvalid.validated(requireInstrument: false)) == nil)
+        remoteInvalid.remoteMFiURL = "ftp://192.168.1.10:8000"
+        precondition((try? remoteInvalid.validated(requireInstrument: false)) == nil)
+        var remoteValid = InstrumentSettings.empty
+        remoteValid.authMode = .remoteMFi
+        remoteValid.remoteMFiURL = "http://192.168.1.10:8000/"
+        let savedRemote = try remoteValid.save()
+        precondition(savedRemote.remoteMFiURL == "http://192.168.1.10:8000")
+        precondition(InstrumentSettings.preferences().authMode == .remoteMFi)
+        precondition(InstrumentSettings.preferences().remoteMFiURL == "http://192.168.1.10:8000")
+        precondition(savedRemote.applying(invitation).authMode == .remoteMFi)
+        precondition(savedRemote.applying(invitation).remoteMFiURL == "http://192.168.1.10:8000")
+        var localReset = InstrumentSettings.empty
+        localReset.authMode = .localFiles
+        localReset.remoteMFiURL = ""
+        _ = try localReset.save()
+        precondition(InstrumentSettings.preferences().authMode == .localFiles)
+        print("PASS: Remote MFI auth mode validation, normalization, persistence and QR preservation")
         for resolution in InstrumentSettings.Resolution.allCases {
             var settings = InstrumentSettings.empty
             settings.resolution = resolution

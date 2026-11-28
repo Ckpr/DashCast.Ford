@@ -3,6 +3,7 @@ import Foundation
 /// Main-queue session for the direct accessory transport.
 final class SameDeviceProbe {
     private let transport = DirectAccessoryTransport()
+    private let authQueue = DispatchQueue(label: "TDSCarKit.iap2.auth", qos: .userInitiated)
     private var parser = IAP2Parser()
     private var generation = UUID()
     private var metadataSubscribed = false
@@ -14,7 +15,7 @@ final class SameDeviceProbe {
     private var acknowledgement: UInt8 = 0
     private var lastPayloadSequence: UInt8?
     private var session: UInt8 = 1
-    private var identity: AccessoryIdentity?
+    private var identity: AccessoryAuthenticating?
     private var configuration: ReceiverConfiguration?
     private var messageBytes = Data()
     private var requested = false
@@ -25,7 +26,7 @@ final class SameDeviceProbe {
     var onStage: ((String) -> Void)?
     var onPlayback: ((CarPlayMusicControl.Playback?) -> Void)?
 
-    func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, expectsLocalControl: Bool = true) {
+    func start(configuration: ReceiverConfiguration, identity: AccessoryAuthenticating, expectsLocalControl: Bool = true) {
         stop(); active = true; self.identity = identity; self.configuration = configuration
         self.expectsLocalControl = expectsLocalControl
         let run = generation
@@ -121,10 +122,38 @@ final class SameDeviceProbe {
         onLog?(String(format: "RX iAP2 message 0x%04X", message.id))
         switch message.id {
         case 0xaa00:
-            try send(IAP2Message(id: 0xaa01, parameters: [IAP2Parameter(id: 0, value: identity.certificateChain)]))
+            let run = generation
+            authQueue.async { [weak self] in
+                let result = Result { try identity.iap2CertificateParameters() }
+                DispatchQueue.main.async {
+                    guard let self, self.active, self.generation == run else { return }
+                    switch result {
+                    case .success(let params):
+                        do {
+                            try self.send(IAP2Message(id: 0xaa01, parameters: params.map { IAP2Parameter(id: $0.id, value: $0.value) }))
+                        } catch { self.finish("发送配件证书失败：\(error.localizedDescription)") }
+                    case .failure(let error):
+                        self.finish("读取配件证书失败：\(error.localizedDescription)")
+                    }
+                }
+            }
         case 0xaa02:
             guard let challenge = message.parameters.first(where: { $0.id == 0 })?.value else { throw ProtocolError.malformed("missing authentication challenge") }
-            try send(IAP2Message(id: 0xaa03, parameters: [IAP2Parameter(id: 0, value: identity.sign(challenge: challenge))]))
+            let run = generation
+            authQueue.async { [weak self] in
+                let result = Result { try identity.sign(challenge: challenge) }
+                DispatchQueue.main.async {
+                    guard let self, self.active, self.generation == run else { return }
+                    switch result {
+                    case .success(let signature):
+                        do {
+                            try self.send(IAP2Message(id: 0xaa03, parameters: [IAP2Parameter(id: 0, value: signature)]))
+                        } catch { self.finish("发送认证签名失败：\(error.localizedDescription)") }
+                    case .failure(let error):
+                        self.finish("认证签名失败：\(error.localizedDescription)")
+                    }
+                }
+            }
         case 0xaa04: finish("iOS 拒绝了配件认证（0xAA04）")
         case 0xaa05: authenticated = true; stage("iOS accepted accessory authentication")
         case 0x1d00: try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID))

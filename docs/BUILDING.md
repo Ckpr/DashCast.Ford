@@ -28,7 +28,10 @@
 
 IPA 未签名，安装前需要自行签名；应同时处理 `TDSCarKitActivity.appex` 实时活动扩展。应用使用非公开系统接口，当前用途是个人签名实验，不以 App Store 审核为目标。
 
-应用优先读取安装包内 `Identity`。公共 IPA 不包含认证材料，因此通常使用文件 App 中“我的 iPhone → 仪表投屏 → Identity”，与 `Logs` 同级。需要自备且有权使用的整套文件：
+应用支持两种 CarPlay MFi 认证方式：
+
+1. **远程 MFi 服务（兼容 `shilapi/xcertplay` Remote MFI 协议）**：在「设置 → CarPlay 认证（MFi）」中选择「远程 MFi 服务」，填写 `http://` 或 `https://` 服务地址及可选 Bearer Token（密钥存于系统钥匙串），支持 `GET /mfi/certificate`、`POST /mfi/sign`、`POST /mfi/reset` 及 MFI / BAA 证书，并可在设置页直接测试连通性。
+2. **本地文件（`Identity` 目录）**：优先读取安装包内 `Identity`，或放入文件 App 中「我的 iPhone → ford carplay → `Identity`」（与 `Logs` 同级）：
 
 ```text
 Identity/

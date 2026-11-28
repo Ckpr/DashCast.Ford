@@ -5,13 +5,14 @@ import AVFoundation
 final class InstrumentSettingsViewController: UITableViewController, UITextFieldDelegate {
     enum Purpose { case settings, connect }
     private enum Section: Int, CaseIterable {
-        case network, instrument, automatic, carPlay, background, weather, about
+        case network, instrument, automatic, carPlay, authentication, background, weather, about
         var title: String {
             switch self {
             case .network: return "网络设置"
             case .instrument: return "仪表连接"
             case .automatic: return "自动连接"
             case .carPlay: return "CarPlay"
+            case .authentication: return "CarPlay 认证（MFi）"
             case .background: return "后台保活"
             case .weather: return "天气"
             case .about: return "关于"
@@ -25,6 +26,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let host = UITextField()
     private let channel = UITextField()
     private let carPlayPort = UITextField()
+    private let remoteMFiURL = UITextField()
+    private let remoteMFiToken = UITextField()
     private let background = UISwitch()
     private let liveActivity = UISwitch()
     private let silentAudio = UISwitch()
@@ -35,6 +38,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let headUnitTouch = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: NSObjectProtocol?
+    private var testingRemoteMFi = false
     var onSaved: ((InstrumentSettings) -> Void)?
     var onConnect: ((InstrumentSettings) -> Void)?
 
@@ -66,6 +70,18 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         carPlayPort.font = .preferredFont(forTextStyle: .body)
         carPlayPort.accessibilityLabel = "CarPlay 控制端口"
         carPlayPort.frame = CGRect(x: 0, y: 0, width: 110, height: 32)
+        remoteMFiURL.text = draft.remoteMFiURL; remoteMFiURL.placeholder = "http://192.168.1.10:8000"
+        remoteMFiToken.text = draft.remoteMFiToken; remoteMFiToken.placeholder = "可选"
+        for field in [remoteMFiURL, remoteMFiToken] {
+            field.font = .preferredFont(forTextStyle: .body); field.textAlignment = .right
+            field.autocorrectionType = .no; field.autocapitalizationType = .none
+            field.clearButtonMode = .whileEditing; field.delegate = self
+        }
+        remoteMFiURL.keyboardType = .URL; remoteMFiURL.returnKeyType = .next
+        remoteMFiURL.accessibilityLabel = "远程 MFi 服务地址"
+        remoteMFiToken.isSecureTextEntry = true; remoteMFiToken.returnKeyType = .done
+        remoteMFiToken.accessibilityLabel = "远程 MFi Bearer Token"
+        remoteMFiToken.addTarget(self, action: #selector(remoteMFiTokenEdited), for: .editingChanged)
 
         ssid.returnKeyType = .next; password.returnKeyType = .next
         ssid.addTarget(self, action: #selector(networkEditingEnded), for: .editingDidEnd)
@@ -104,6 +120,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         case .instrument: return 1
         case .automatic: return 3
         case .carPlay: return 7
+        case .authentication: return draft.authMode == .remoteMFi ? 4 : 2
         case .background: return 3
         case .weather: return 2
         case .about: return 1
@@ -113,10 +130,19 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         if purpose == .connect && section == 2 { return nil }
         return Section(rawValue: section)?.title
     }
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? { nil }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        guard purpose == .settings, Section(rawValue: section) == .authentication else { return nil }
+        return draft.authMode == .remoteMFi
+            ? "兼容 xcertplay Remote MFI 协议（GET /mfi/certificate、POST /mfi/sign、POST /mfi/reset），支持 MFI 与 BAA 证书及 Bearer Token。"
+            : "将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → ford carplay → Identity」，或切换为远程 MFi 服务。"
+    }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let section = Section(rawValue: indexPath.section)
-        let detail = purpose == .settings && ((section == .carPlay && [0,1,3].contains(indexPath.row)) || section == .weather || section == .about)
+        let detail = purpose == .settings && (
+            (section == .carPlay && [0,1,3].contains(indexPath.row))
+            || (section == .authentication && (indexPath.row == 0 || (draft.authMode == .localFiles && indexPath.row == 1)))
+            || section == .weather || section == .about
+        )
         let cell = UITableViewCell(style: detail ? .value1 : .default, reuseIdentifier: nil)
         cell.selectionStyle = .none
         if section == .network || section == .instrument {
@@ -153,6 +179,34 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             case 5: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
             default: cell.textLabel?.text = "CarPlay 控制端口"; cell.accessoryView = carPlayPort
             }
+        } else if section == .authentication {
+            switch indexPath.row {
+            case 0:
+                cell.textLabel?.text = "认证方式"
+                cell.detailTextLabel?.text = draft.authMode.shortTitle
+                cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
+            case 1 where draft.authMode == .localFiles:
+                cell.textLabel?.text = "认证目录"
+                cell.detailTextLabel?.text = "ford carplay / Identity"
+                cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
+            case 1, 2:
+                let field = indexPath.row == 1 ? remoteMFiURL : remoteMFiToken
+                let title = UILabel(); title.font = .preferredFont(forTextStyle: .body)
+                title.text = indexPath.row == 1 ? "服务地址" : "Bearer Token"
+                title.setContentHuggingPriority(.required, for: .horizontal)
+                title.setContentCompressionResistancePriority(.required, for: .horizontal)
+                let row = UIStackView(arrangedSubviews: [title, field]); row.spacing = 16; row.translatesAutoresizingMaskIntoConstraints = false
+                cell.contentView.addSubview(row)
+                NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.leadingAnchor),
+                    row.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
+                    row.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 13), row.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -13),
+                    row.heightAnchor.constraint(greaterThanOrEqualToConstant: 26)])
+            default:
+                cell.textLabel?.text = testingRemoteMFi ? "正在测试远程认证…" : "测试远程认证连接"
+                cell.textLabel?.textColor = testingRemoteMFi ? .secondaryLabel : .systemBlue
+                cell.textLabel?.textAlignment = .center
+                cell.selectionStyle = testingRemoteMFi ? .none : .default
+            }
         } else if section == .background {
             cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活"][indexPath.row]
             cell.accessoryView = [background, liveActivity, silentAudio][indexPath.row]
@@ -176,9 +230,61 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         if purpose == .connect { if indexPath.section == 2 { save() }; return }
         if indexPath.section == Section.carPlay.rawValue && indexPath.row == 3 {
             selectResolution(at: indexPath)
+        } else if indexPath.section == Section.authentication.rawValue {
+            if indexPath.row == 0 { selectAuthMode(at: indexPath) }
+            else if draft.authMode == .remoteMFi && indexPath.row == 3 { testRemoteMFiConnection() }
         } else if indexPath.section == Section.weather.rawValue {
             if indexPath.row == 0 { chooseWeatherCache() }
             else if let url = URL(string: "https://open-meteo.com/") { UIApplication.shared.open(url) }
+        }
+    }
+    private func selectAuthMode(at indexPath: IndexPath) {
+        let picker = UIAlertController(title: "CarPlay 认证方式", message: "远程 MFi 模式兼容 xcertplay Remote MFI HTTP 接口。", preferredStyle: .actionSheet)
+        for mode in InstrumentSettings.AuthMode.allCases {
+            let title = mode.title + (mode == draft.authMode ? " ✓" : "")
+            picker.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                guard let self else { return }
+                self.draft.authMode = mode
+                self.tableView.reloadSections(IndexSet(integer: Section.authentication.rawValue), with: .automatic)
+            })
+        }
+        picker.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = picker.popoverPresentationController {
+            popover.sourceView = tableView.cellForRow(at: indexPath) ?? view
+            popover.sourceRect = popover.sourceView?.bounds ?? .zero
+        }
+        present(picker, animated: true)
+    }
+    private func testRemoteMFiConnection() {
+        guard !testingRemoteMFi else { return }
+        view.endEditing(true)
+        let address = remoteMFiURL.text ?? ""
+        let token = remoteMFiToken.text ?? ""
+        let client: RemoteMFiIdentity
+        do {
+            client = try RemoteMFiIdentity(serverAddress: address, token: token, timeout: 8, maximumAttempts: 1)
+        } catch {
+            showMessage(error.localizedDescription)
+            return
+        }
+        testingRemoteMFi = true
+        tableView.reloadRows(at: [IndexPath(row: 3, section: Section.authentication.rawValue)], with: .none)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try client.verifyConnection() }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.testingRemoteMFi = false
+                if self.draft.authMode == .remoteMFi {
+                    self.tableView.reloadRows(at: [IndexPath(row: 3, section: Section.authentication.rawValue)], with: .none)
+                }
+                switch result {
+                case .success(let probe):
+                    let kind = probe.certificateType == .baa ? "BAA" : "MFI v\(probe.protocolMajor)"
+                    self.showMessage("远程 MFi 连接成功！\n证书类型：\(kind)\n证书长度：\(probe.certificateBytes) 字节\n响应耗时：\(probe.elapsedMilliseconds) ms")
+                case .failure(let error):
+                    self.showMessage("远程 MFi 连接失败：\n\(error.localizedDescription)")
+                }
+            }
         }
     }
     private func selectResolution(at indexPath: IndexPath) {
@@ -230,10 +336,15 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         if textField === ssid { password.becomeFirstResponder() }
         else if textField === password { channel.becomeFirstResponder() }
+        else if textField === remoteMFiURL { remoteMFiToken.becomeFirstResponder() }
         else { textField.resignFirstResponder() }
         return true
     }
     @objc private func passwordEdited() { draft.password = password.text ?? "" }
+    @objc private func remoteMFiTokenEdited() {
+        draft.remoteMFiToken = remoteMFiToken.text ?? ""
+        draft.remoteMFiTokenDirty = true
+    }
     @objc private func networkEditingEnded() {
         let name = ssid.text ?? ""
         guard name != draft.ssid else { return }
@@ -259,6 +370,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         value.forwardHeadUnitTouch = headUnitTouch.isOn
         value.squareCarPlay = squareCarPlay.isOn
         value.rightHandDrive = drivingSide.selectedSegmentIndex == 1
+        value.remoteMFiURL = remoteMFiURL.text ?? ""
+        value.remoteMFiToken = remoteMFiToken.text ?? ""
         return value
     }
     @objc private func save() {

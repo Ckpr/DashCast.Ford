@@ -93,5 +93,10 @@
 	<string>读取当前 Wi-Fi 名称，并在仪表请求天气时使用大致位置查询当地天气。约一公里精度坐标会发送至 Open-Meteo 天气服务，不写入日志。</string>
 	<key>TDSWiFiNameDetection</key>
 	<string>$(TDS_WIFI_NAME_DETECTION)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

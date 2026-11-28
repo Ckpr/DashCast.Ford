@@ -16,7 +16,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private let silentKeepAlive = SilentAudioKeepAlive()
     private var musicPlayback: CarPlayMusicControl.Playback?
     private var settings = InstrumentSettings.empty
-    private var identity: AccessoryIdentity?
+    private var identity: AccessoryAuthenticating?
     private var identityError: String?
     private var carPlayStageMessage = ""
     private var headUnitStatusMessage = ""
@@ -72,8 +72,28 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         log("控制台就绪：本机 CarPlay 和仪表 H.264 视频。")
         log("完整日志：文件 App → 我的 iPhone → ford carplay → Logs → \(DiagnosticFileLog.shared.fileURL.lastPathComponent)")
     }
-    /// 文件由用户放入 Documents/Identity；加载失败只记录日志，返回前台后可重新读取。
-    private func loadIdentityIfNeeded() {
+    /// 支持本地 Identity 目录与 xcertplay Remote MFI 服务两种认证方式。
+    private func loadIdentityIfNeeded(force: Bool = false) {
+        if force { identity = nil; identityError = nil }
+        if settings.authMode == .remoteMFi {
+            if let existing = identity as? RemoteMFiIdentity,
+               let normalized = try? RemoteMFiIdentity.validatedServerURL(settings.remoteMFiURL),
+               existing.baseAddress == normalized, !force {
+                return
+            }
+            identity = nil
+            do {
+                let remote = try RemoteMFiIdentity(serverAddress: settings.remoteMFiURL, token: settings.remoteMFiToken)
+                identity = remote
+                identityError = nil
+                log("认证来源：远程 MFi 服务（\(remote.baseAddress)\(settings.remoteMFiToken.isEmpty ? "" : "，已配置 Bearer Token")）。")
+            } catch {
+                identityError = error.localizedDescription
+                log("远程 MFi 配置错误：\(error.localizedDescription)")
+            }
+            return
+        }
+        if identity is RemoteMFiIdentity { identity = nil }
         guard identity == nil else { return }
         do {
             let bundled = Bundle.main.resourceURL?.appendingPathComponent("Identity", isDirectory: true)
@@ -255,13 +275,17 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
                     subtitle: carPlayStageMessage.isEmpty ? "正在启动本机 RTSP 监听与 iAP2 握手…" : carPlayStageMessage, active: true)
             }
         } else if identity == nil {
-            carPlayText = "未就绪 · 缺少认证文件"
+            carPlayText = settings.authMode == .remoteMFi ? "未就绪 · 未配置远程 MFi" : "未就绪 · 缺少认证配置"
             carPlayColor = .systemOrange
             previewBadgeText = nil
-            dashboard.placeholder.update(title: "尚未加载认证文件",
-                subtitle: "将三件套放入文件 App → ford carplay → Identity 后可开启 CarPlay；现在可先点「连接车机」测试亿连通道。", active: false)
+            dashboard.placeholder.update(title: settings.authMode == .remoteMFi ? "尚未配置远程 MFi 服务" : "尚未配置 CarPlay 认证",
+                subtitle: settings.authMode == .remoteMFi
+                    ? "在「设置 → CarPlay 认证（MFi）」填入 xcertplay 远程 MFi 服务地址后可开启 CarPlay；现在可先点「连接车机」测试亿连通道。"
+                    : "可在「设置 → CarPlay 认证（MFi）」切换远程 MFi 服务，或将三件套放入文件 App → ford carplay → Identity；现在也可先点「连接车机」测试亿连通道。",
+                active: false)
         } else {
-            carPlayText = "就绪 · 未开启（\(sizeText)）"
+            let authTag = settings.authMode == .remoteMFi ? "远程 MFi · " : ""
+            carPlayText = "就绪 · \(authTag)\(sizeText)"
             carPlayColor = .systemTeal
             previewBadgeText = nil
             dashboard.placeholder.update(title: "本机 CarPlay 画面",
@@ -289,6 +313,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             carPlayText: carPlayText, carPlayColor: carPlayColor, hint: hint, previewBadgeText: previewBadgeText)
         dashboard.updateGuide(.init(
             identityReady: identity != nil,
+            usingRemoteAuth: settings.authMode == .remoteMFi,
             networkConfigured: settings.canConnect,
             headUnitConnected: instrumentState == .connected,
             carPlayRunning: running,
@@ -340,7 +365,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         loadIdentityIfNeeded()
         guard identity != nil else {
             refreshButtons()
-            showMessage((identityError ?? "未找到认证文件。") + "\n\n请将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → ford carplay → Identity」，返回应用后重试。")
+            let fallback = settings.authMode == .remoteMFi
+                ? "请先在「设置 → CarPlay 认证（MFi）」填写远程 MFi 服务地址并测试连接。"
+                : "可在「设置 → CarPlay 认证（MFi）」切换为远程 MFi 服务（xcertplay），或将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → ford carplay → Identity」后重试。"
+            showMessage((identityError ?? "未配置 CarPlay 认证。") + "\n\n" + fallback)
             return
         }
         do { try requestCarPlayStart() }
@@ -356,7 +384,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private func requestCarPlayStart() throws {
         guard !running else { return }
         loadIdentityIfNeeded()
-        guard let identity else { throw ConfigurationError("认证证书缺失或校验失败，请检查应用文件夹 Identity 和日志。") }
+        guard let identity else {
+            throw ConfigurationError(settings.authMode == .remoteMFi
+                ? "远程 MFi 服务未配置或地址无效，请在设置中检查。"
+                : "认证配置缺失或校验失败，请在设置中配置远程 MFi 服务或检查 Identity 目录。")
+        }
         let value = settings
         guard !value.ssid.isEmpty, value.passwordIsKnown else { throw ConfigurationError("请先在设置中保存 Wi-Fi 名称和密码。") }
         guard let address = ReceiverConfiguration.personalHotspotAddress() ?? ReceiverConfiguration.localIPv4Addresses().first else { throw ConfigurationError("请先让手机接入 Wi-Fi。") }
@@ -470,8 +502,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         if (waitingForWiFi || discoveringInstrument) && (previous.host != value.host || previous.ssid != value.ssid || previous.password != value.password || previous.discoverInstrument != value.discoverInstrument) {
             cancelInstrumentConnection()
         }
+        let authChanged = previous.authMode != value.authMode || previous.remoteMFiURL != value.remoteMFiURL || previous.remoteMFiToken != value.remoteMFiToken
+        if authChanged {
+            loadIdentityIfNeeded(force: true)
+            refreshButtons()
+        }
         updateKeepAlive(previous: previous)
-        if running && (previous.carPlayPort != value.carPlayPort || previous.resolution != value.resolution || previous.rightHandDrive != value.rightHandDrive || previous.ssid != value.ssid || previous.password != value.password || previous.wifiChannel != value.wifiChannel || previous.squareCarPlay != value.squareCarPlay) {
+        if running && (authChanged || previous.carPlayPort != value.carPlayPort || previous.resolution != value.resolution || previous.rightHandDrive != value.rightHandDrive || previous.ssid != value.ssid || previous.password != value.password || previous.wifiChannel != value.wifiChannel || previous.squareCarPlay != value.squareCarPlay) {
             log("设置已保存，重新开启 CarPlay 后生效")
         }
     }
@@ -603,8 +640,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         1. 无线亿连测试（无需认证文件）：
         在车机以分屏/半屏打开无线亿连 → iPhone 连接车机 Wi-Fi 并允许本地网络 → 扫码或在「设置」填写 Wi-Fi 名称和密码（IP 可留空自动发现）→ 点「连接车机」，成功时车机将显示占位图。
 
-        2. 开启本机 CarPlay：
-        将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → ford carplay → Identity」，返回本页后点「开启CarPlay」。预览区出现画面后可点击全屏操作，车机支持直接触控。
+        2. 开启本机 CarPlay（两种认证方式任选其一）：
+        · 远程 MFi 服务（xcertplay API）：在「设置 → CarPlay 认证（MFi）」选择「远程 MFi 服务」，填写服务地址和可选 Bearer Token，点「测试远程认证连接」通过后即可开启 CarPlay（支持 MFI v2/v3 与 BAA）。
+        · 本地文件：将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → ford carplay → Identity」后返回本页。
 
         3. 蒙迪欧 27 英寸屏建议：
         默认「自动匹配车机」会按车机协商尺寸渲染；若车机全屏展开，可在「设置 → CarPlay 分辨率」选「2016 × 756（蒙迪欧半屏）」。声音请保持手机蓝牙连接车机。
@@ -696,6 +734,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     /// 会话断开后保持停止状态，由用户手动重新开启。
     private func sessionFailed(_ reason: String) {
+        (identity as? RemoteMFiIdentity)?.clearCache()
         carPlayStageMessage = "CarPlay 会话已断开：\(reason)"
         stopCarPlay(reason: reason)
         log("会话已断开，请手动点击开启 CarPlay；返回前台不会自动重启。")
