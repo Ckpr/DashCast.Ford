@@ -6,6 +6,7 @@ final class InstrumentButtonLearning {
     private var owner: UUID?
     private var handler: ((InstrumentButtonEvent) -> Void)?
     private var settingsOwners = Set<UUID>()
+    var isLearning: Bool { owner != nil && handler != nil }
     func suspendActions(owner: UUID) { settingsOwners.insert(owner) }
     func resumeActions(owner: UUID) { settingsOwners.remove(owner) }
     func begin(owner: UUID, handler: @escaping (InstrumentButtonEvent) -> Void) {
