@@ -70,7 +70,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         NotificationCenter.default.addObserver(self, selector: #selector(audioRouteChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(audioInterruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         log("控制台就绪：本机 CarPlay 和仪表 H.264 视频。")
-        log("完整日志：文件 App → 我的 iPhone → 仪表投屏 → Logs → \(DiagnosticFileLog.shared.fileURL.lastPathComponent)")
+        log("完整日志：文件 App → 我的 iPhone → ford carplay → Logs → \(DiagnosticFileLog.shared.fileURL.lastPathComponent)")
     }
     /// 文件由用户放入 Documents/Identity；加载失败只记录日志，返回前台后可重新读取。
     private func loadIdentityIfNeeded() {
@@ -259,7 +259,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             carPlayColor = .systemOrange
             previewBadgeText = nil
             dashboard.placeholder.update(title: "尚未加载认证文件",
-                subtitle: "将三件套放入文件 App → 仪表投屏 → Identity 后可开启 CarPlay；现在可先点「连接车机」测试亿连通道。", active: false)
+                subtitle: "将三件套放入文件 App → ford carplay → Identity 后可开启 CarPlay；现在可先点「连接车机」测试亿连通道。", active: false)
         } else {
             carPlayText = "就绪 · 未开启（\(sizeText)）"
             carPlayColor = .systemTeal
@@ -340,7 +340,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         loadIdentityIfNeeded()
         guard identity != nil else {
             refreshButtons()
-            showMessage((identityError ?? "未找到认证文件。") + "\n\n请将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → 仪表投屏 → Identity」，返回应用后重试。")
+            showMessage((identityError ?? "未找到认证文件。") + "\n\n请将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → ford carplay → Identity」，返回应用后重试。")
             return
         }
         do { try requestCarPlayStart() }
@@ -497,7 +497,16 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
                 let value = try self.settings.applying(invitation).save(requireInstrument: true)
                 self.log(invitation.wifiChannel == nil ? "扫码已覆盖共用网络的 Wi-Fi 名称和密码；二维码未含信道，保留当前信道 \(value.wifiChannel)。" : "扫码已覆盖共用网络的 Wi-Fi 名称、密码和信道；未记录密码。")
                 self.applySettings(value); self.joinAndConnect(value)
-            } catch { self.log("扫码配置失败：\(error.localizedDescription)") }
+            } catch {
+                let shape: String
+                if let components = URLComponents(string: payload) {
+                    let keys = (components.queryItems ?? []).map { $0.name }.sorted().joined(separator: ",")
+                    shape = "（scheme=\(components.scheme ?? "无") host=\(components.host ?? "无") path=\(components.path) keys=\(keys)）"
+                } else {
+                    shape = "（非 URL 格式，长度=\(payload.utf8.count)）"
+                }
+                self.log("扫码配置失败：\(error.localizedDescription)\(shape)")
+            }
         }
         present(CarPlayNavigationController(rootViewController: scanner), animated: true)
     }
@@ -595,13 +604,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         在车机以分屏/半屏打开无线亿连 → iPhone 连接车机 Wi-Fi 并允许本地网络 → 扫码或在「设置」填写 Wi-Fi 名称和密码（IP 可留空自动发现）→ 点「连接车机」，成功时车机将显示占位图。
 
         2. 开启本机 CarPlay：
-        将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → 仪表投屏 → Identity」，返回本页后点「开启CarPlay」。预览区出现画面后可点击全屏操作，车机支持直接触控。
+        将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → ford carplay → Identity」，返回本页后点「开启CarPlay」。预览区出现画面后可点击全屏操作，车机支持直接触控。
 
         3. 蒙迪欧 27 英寸屏建议：
         默认「自动匹配车机」会按车机协商尺寸渲染；若车机全屏展开，可在「设置 → CarPlay 分辨率」选「2016 × 756（蒙迪欧半屏）」。声音请保持手机蓝牙连接车机。
 
         4. 日志位置：
-        文件 App → 我的 iPhone → 仪表投屏 → Logs → \(logName)
+        文件 App → 我的 iPhone → ford carplay → Logs → \(logName)
         """
         showMessage(message)
     }

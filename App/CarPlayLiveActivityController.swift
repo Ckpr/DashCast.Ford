@@ -17,7 +17,7 @@ final class CarPlayLiveActivityController {
     func start() {
         dispatchPrecondition(condition: .onQueue(.main))
         stop()
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { onLog?("实时活动未获允许，请在系统设置中允许仪表投屏的实时活动。"); return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { onLog?("实时活动未获允许，请在系统设置中允许 ford carplay 的实时活动。"); return }
         guard UIApplication.shared.applicationState != .background else { onLog?("应用已在后台，跳过创建实时活动；请在前台手动开启 CarPlay。"); return }
         do {
             let value = try Activity.request(attributes: CarPlayActivityAttributes(sessionID: UUID(), startedAt: Date()),

@@ -226,7 +226,7 @@ enum InstrumentSettingsSmoke {
             precondition(resources.count == 1 && resources[0]["resourceID"] as? Int == 1)
             precondition((info["features"] as! NSNumber).uint64Value == CarPlayInfo.features(audio: false))
             precondition(info["name"] as? String == "MotoCar")
-            precondition(info["oemIconLabel"] as? String == "仪表投屏" && info["oemIconVisible"] as? Bool == true)
+            precondition(info["oemIconLabel"] as? String == "ford carplay" && info["oemIconVisible"] as? Bool == true)
             let icons = info["oemIcons"] as! [[String: Any]]
             precondition(icons.count == 3)
             for icon in icons {

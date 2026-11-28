@@ -33,7 +33,7 @@ enum CarPlayInfo {
             "keepAliveLowPower": false, "keepAliveSendStatsAsBody": false, "modes": modes,
             "displays": [display], "hidDevices": [hid]]
         info["oemIconVisible"] = true
-        info["oemIconLabel"] = "仪表投屏"
+        info["oemIconLabel"] = "ford carplay"
         let icons: [[String: Any]] = [60, 120, 180].compactMap { size in
             guard let url = iconDirectory?.appendingPathComponent("CarPlayIcon\(size).png"),
                   let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }

@@ -22,7 +22,7 @@ final class DiagnosticFileLog {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let folder = directory ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs", isDirectory: true)
         let stamp = formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        fileURL = folder.appendingPathComponent("仪表投屏-\(stamp)-\(UUID().uuidString.prefix(8)).log")
+        fileURL = folder.appendingPathComponent("ford-carplay-\(stamp)-\(UUID().uuidString.prefix(8)).log")
     }
 
     /// 同步写入并关闭文件，减少锁屏挂起或异常退出时尚未落盘的记录。
@@ -38,7 +38,7 @@ final class DiagnosticFileLog {
             try manager.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: attributes)
             if !manager.fileExists(atPath: fileURL.path) {
                 let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
-                let header = Data("仪表投屏 build=\(build) pid=\(ProcessInfo.processInfo.processIdentifier)\n".utf8)
+                let header = Data("ford carplay build=\(build) pid=\(ProcessInfo.processInfo.processIdentifier)\n".utf8)
                 guard manager.createFile(atPath: fileURL.path, contents: header, attributes: attributes) else {
                     throw CocoaError(.fileWriteUnknown)
                 }

@@ -34,8 +34,13 @@ enum EasyConnSmoke {
         }
         var invalid = business; invalid[8] ^= 1
         rejects { _ = try EasyConnWire.next(&invalid, business: true) }
+        var withExtra = EasyConnWire.business(0x10000, extra: 0x74)
+        let parsedExtra = try EasyConnWire.next(&withExtra, business: true)
+        precondition(parsedExtra?.command == 0x10000 && parsedExtra?.extra == 0x74 && parsedExtra?.body.isEmpty == true)
         var tooLarge = EasyConnWire.little(1) + EasyConnWire.little(UInt32.max) + EasyConnWire.little(UInt32.max ^ 1) + EasyConnWire.little(0)
         rejects { _ = try EasyConnWire.next(&tooLarge, business: true) }
+        let fordQR = try EasyConnInvitation(payload: "https://sync.carbit.com.cn/connect?action=connect&ssid=ford-test&pwd=12345678")
+        precondition(fordQR.ssid == "ford-test" && fordQR.password == "12345678" && fordQR.host.isEmpty)
         let qr = try EasyConnInvitation(payload: "http://192.168.137.1/connect?action=wifi&ssid=%E4%B8%AD%E6%96%87%20%2B%26&pwd=abc%2B%26%20%3D12&ip=192.168.137.1")
         precondition(qr.ssid == "中文 +&" && qr.password == "abc+& =12")
         let form = try EasyConnInvitation(payload: "http://192.168.137.1/connect?action=wifi&ssid=a+b&pwd=&ip=192.168.137.1")

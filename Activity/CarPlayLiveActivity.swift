@@ -13,7 +13,7 @@ struct CarPlayLiveActivity: Widget {
             HStack(spacing: 14) {
                 Image(systemName: "display").font(.title).foregroundStyle(.cyan)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("仪表投屏").font(.headline)
+                    Text("ford carplay").font(.headline)
                     Text(context.state.phase).font(.subheadline)
                     Text(context.state.instrument + " · " + context.state.music).font(.caption).foregroundStyle(.secondary)
                     Text(context.state.bluetooth).font(.caption2).foregroundStyle(.secondary)
@@ -27,7 +27,7 @@ struct CarPlayLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("仪表投屏", systemImage: "display").font(.headline).foregroundStyle(.cyan)
+                    Label("ford carplay", systemImage: "display").font(.headline).foregroundStyle(.cyan)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Text(context.attributes.startedAt, style: .timer).font(.caption.monospacedDigit())

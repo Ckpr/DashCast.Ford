@@ -27,7 +27,7 @@
 ## 连接步骤
 
 1. **安装应用**：从 GitHub Actions 下载未签名 IPA 并自签安装（建议保留 `TDSCarKitActivity.appex` 扩展）。
-2. **准备认证文件（开启本机 CarPlay 需要）**：将自备的 `certificate.p7b`、`leaf.cer`、`private.x963` 放入 iPhone「文件 App → 我的 iPhone → 仪表投屏 → `Identity`」目录后返回应用。
+2. **准备认证文件（开启本机 CarPlay 需要）**：将自备的 `certificate.p7b`、`leaf.cer`、`private.x963` 放入 iPhone「文件 App → 我的 iPhone → ford carplay → `Identity`」目录后返回应用。
 3. **连接车机网络与蓝牙**：在蒙迪欧车机以分屏/半屏模式打开无线亿连；iPhone 连接车机 Wi-Fi 并授予本地网络权限，蓝牙连接车机以输出音频。
 4. **连接车机并开启 CarPlay**：在 App 扫码或设置中保存 Wi-Fi 名称与密码（IP 可留空自动发现），点击「连接车机」后车机将显示占位画面；点击「开启CarPlay」即可在本机预览并同步投屏到车机（暂未放入认证文件时，也可先完成车机连接以验证亿连通道与分辨率）。
 

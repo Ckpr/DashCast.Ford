@@ -297,7 +297,7 @@ final class EasyConnSender {
         if channel.port == 10921 {
             log(String(format: "控制协商收包 channel=%@ port=%d phase=%d cmd=0x%04X bytes=%d expected=%@", String(id.uuidString.prefix(8)), Int(channel.port), channel.phase, command, packet.body.count, expectedControlCommand(channel.phase)))
         } else if channel.port == 10922 && (channel.phase == 0 || command == 0x10010) {
-            log(String(format: "业务握手收包 channel=%@ phase=%d cmd=0x%08X bytes=%d", String(id.uuidString.prefix(8)), channel.phase, command, packet.body.count))
+            log(String(format: "业务握手收包 channel=%@ phase=%d cmd=0x%08X bytes=%d extra=0x%08X", String(id.uuidString.prefix(8)), channel.phase, command, packet.body.count, packet.extra))
         } else if channel.port == 10920 && channel.receivedPackets == 1 {
             log(String(format: "首次视频拉帧 channel=%@ cmd=0x%04X bytes=%d started=%@ capture=%@", String(id.uuidString.prefix(8)), command, packet.body.count, String(started), String(capture != nil)))
         }
@@ -305,21 +305,21 @@ final class EasyConnSender {
             if channel.phase == 0 {
                 guard command == 0x10000 || command == 0x20000 else { throw EasyConnWire.Failure.invalid("业务握手顺序错误") }
                 channel.phase = command == 0x10000 ? 1 : 2
-                send(EasyConnWire.business(command + 1), id: id)
+                send(EasyConnWire.business(command + 1, extra: packet.extra), id: id)
                 if channel.phase == 2 { startHeartbeat(id) }
             } else if command == 0x10010, channel.phase == 1 {
                 _ = try JSONSerialization.jsonObject(with: packet.body)
                 log(EasyConnWire.buttonCapabilityDiagnostic(packet.body))
                 log("按键通道诊断：标准业务 0x00010350 已接入学习；0x00010600 扩展封装与 0x00010760 BLE HID 状态会记录；尚未监听系统蓝牙 HID/媒体按键。")
                 // 使用标准端口和原始 Annex B 载荷；不声明官方 iOS RV 的 phoneOs 字段。
-                let info = try JSONSerialization.data(withJSONObject: ["phoneType": "iPhone", "phoneName": "TDS Car Kit", "packageName": "local.tds.carkit", "supportFunction": 0, "token": 0] as [String: Any])
-                send(EasyConnWire.business(0x10011, info), id: id)
+                let info = try JSONSerialization.data(withJSONObject: ["phoneType": "iPhone", "phoneName": "ford carplay", "packageName": "local.tds.carkit", "supportFunction": 0, "token": 0] as [String: Any])
+                send(EasyConnWire.business(0x10011, info, extra: packet.extra), id: id)
             } else if command == 0x10630 {
                 guard packet.body.isEmpty else {
-                    send(EasyConnWire.business(0x80000020, Data("{\"errCode\":-2147483647}".utf8)), id: id)
+                    send(EasyConnWire.business(0x80000020, Data("{\"errCode\":-2147483647}".utf8), extra: packet.extra), id: id)
                     log("天气请求载荷不是标准空请求，未查询。"); return
                 }
-                send(EasyConnWire.business(0x10631), id: id)
+                send(EasyConnWire.business(0x10631, extra: packet.extra), id: id)
                 guard !weatherPending else { log("天气请求已应答，合并正在进行的查询。"); return }
                 weatherPending = true
                 let run = generation
@@ -347,7 +347,7 @@ final class EasyConnSender {
                     if let provider = self.onWeatherRequest { provider(complete) }
                     else { complete(.failure(EasyConnWire.Failure.invalid("天气服务尚未初始化"))) }
                 }
-            } else if command == 0x70000000 { send(EasyConnWire.business(0x70000001), id: id) }
+            } else if command == 0x70000000 { send(EasyConnWire.business(0x70000001, extra: packet.extra), id: id) }
             else if command != 0x70000001 {
                 if command == 0x40010, let touch = EasyConnWire.touchEvent(from: packet) {
                     let captureW = capture?.width ?? targetProfile.width
@@ -369,7 +369,7 @@ final class EasyConnSender {
                 log(observation.message)
                 if let reply = observation.reply {
                     let body = reply == 0x80000020 ? Data("{\"errCode\":-2147483647}".utf8) : Data()
-                    send(EasyConnWire.business(reply, body), id: id)
+                    send(EasyConnWire.business(reply, body, extra: packet.extra), id: id)
                 }
             }
         } else if channel.port == 10921 {

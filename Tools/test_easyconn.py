@@ -28,21 +28,23 @@ def exact(s, n):
             raise EOFError('truncated packet')
         data.extend(part)
     return bytes(data)
-def business(command, body=b''):
+def business(command, body=b'', extra=0):
     n = len(body) + 16
-    return struct.pack('<4I', command, n, command ^ n, 0) + body
-def read_business(s):
-    command, n, check, reserved = struct.unpack('<4I', exact(s, 16))
-    assert n >= 16 and check == command ^ n and reserved == 0
+    return struct.pack('<4I', command, n, command ^ n, extra) + body
+def read_business(s, expected_extra=None):
+    command, n, check, extra = struct.unpack('<4I', exact(s, 16))
+    assert n >= 16 and check == command ^ n
+    if expected_extra is not None:
+        assert extra == expected_extra, f'expected extra {expected_extra:#x}, got {extra:#x}'
     return command, exact(s, n - 16)
-def request(s, command, body=b'', fragmented=False):
-    data = business(command, body)
+def request(s, command, body=b'', fragmented=False, extra=0):
+    data = business(command, body, extra=extra)
     if fragmented:
         for part in data:
             s.sendall(bytes([part]))
     else:
         s.sendall(data)
-    response, result = read_business(s)
+    response, result = read_business(s, expected_extra=extra)
     assert response == command + 1
     return result
 def control(s, command, body=b''):
@@ -73,13 +75,14 @@ try:
             (root / 'command').write_text('restart')
         invitation()
         forward = connect(10922)
-        request(forward, 0x10000, fragmented=True)
-        info = request(forward, 0x10010, b'{"HUID":"DOTNET-RECEIVER-DEMO"}')
+        bus_extra = 0x74 if run == 3 else 0
+        request(forward, 0x10000, fragmented=True, extra=bus_extra)
+        info = request(forward, 0x10010, b'{"HUID":"DOTNET-RECEIVER-DEMO"}', extra=bus_extra)
         device = json.loads(info)
         assert device['phoneType'] == 'iPhone' and device['token'] == 0
         assert device.get('phoneOs') != 'iOS', 'TDS uses standard ports, not official RV ports'
         reverse = connect(10922)
-        request(reverse, 0x20000)
+        request(reverse, 0x20000, extra=bus_extra)
         # 天气请求立即确认；慢速查询合并，期间心跳仍可处理。
         forward.sendall(business(0x10630, b'invalid'))
         assert read_business(forward)[0] == 0x80000020

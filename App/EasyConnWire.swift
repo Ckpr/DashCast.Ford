@@ -8,7 +8,14 @@ enum EasyConnWire {
         case invalid(String)
         var errorDescription: String? { if case .invalid(let message) = self { return message }; return nil }
     }
-    struct Packet { let command: UInt32; let body: Data }
+    struct Packet {
+        let command: UInt32
+        let body: Data
+        let extra: UInt32
+        init(command: UInt32, body: Data, extra: UInt32 = 0) {
+            self.command = command; self.body = body; self.extra = extra
+        }
+    }
     struct TouchEvent: Equatable {
         enum Phase: Equatable { case down, move, up }
         let phase: Phase
@@ -179,9 +186,9 @@ enum EasyConnWire {
     static func little(_ value: UInt32, count: Int = 4) -> Data {
         Data((0..<count).map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) })
     }
-    static func business(_ command: UInt32, _ body: Data = Data()) -> Data {
+    static func business(_ command: UInt32, _ body: Data = Data(), extra: UInt32 = 0) -> Data {
         let size = UInt32(body.count + 16)
-        return little(command) + little(size) + little(command ^ size) + little(0) + body
+        return little(command) + little(size) + little(command ^ size) + little(extra) + body
     }
     static func control(_ command: UInt32, _ body: Data = Data()) -> Data {
         little(command, count: 2) + little(UInt32(body.count), count: 2) + little(0) + body
@@ -192,21 +199,24 @@ enum EasyConnWire {
         guard buffer.count >= header else { return nil }
         let command = integer(buffer, 0, business ? 4 : 2)
         let size: Int
+        let extra: UInt32
         if business {
             let total = integer(buffer, 4)
             guard total >= 16, total <= UInt32(maxPayload + 16),
-                  integer(buffer, 8) == command ^ total, integer(buffer, 12) == 0 else {
+                  integer(buffer, 8) == command ^ total else {
                 throw Failure.invalid("亿连业务包头校验失败")
             }
+            extra = integer(buffer, 12)
             size = Int(total) - 16
         } else {
             guard integer(buffer, 4) == 0 else { throw Failure.invalid("不支持扩展或加密投屏头") }
+            extra = 0
             size = Int(integer(buffer, 2, 2))
         }
         guard buffer.count >= header + size else { return nil }
         let body = Data(buffer.dropFirst(header).prefix(size))
         buffer = Data(buffer.dropFirst(header + size))
-        return Packet(command: command, body: body)
+        return Packet(command: command, body: body, extra: extra)
     }
     /// 32 字节普通视频配置；能力和模式按 SDK 字段边界解析，不作为整字保留位判断。
     struct Capture {
@@ -290,12 +300,15 @@ struct EasyConnInvitation {
             }
         }
         guard payload.utf8.count <= 4096, let components = URLComponents(string: payload),
-              ["http", "https"].contains(components.scheme ?? ""), components.user == nil,
+              ["http", "https", "carbitlink", "easyconn"].contains(components.scheme?.lowercased() ?? ""), components.user == nil,
               components.password == nil, components.port == nil, components.fragment == nil,
               let query = components.percentEncodedQuery else { throw EasyConnWire.Failure.invalid("不是受支持的仪表连接二维码") }
-        let official = ["www.carbit.com.cn", "carbit.com.cn"].contains(components.host?.lowercased() ?? "")
-            && components.path.hasPrefix("/downsdk/") && components.path.hasSuffix("/_sdk")
-        let legacy = components.scheme == "http" && components.path == "/connect" && (try? Self.ipv4(components.host ?? "")) != nil
+        let hostLower = components.host?.lowercased() ?? ""
+        let schemeLower = components.scheme?.lowercased() ?? ""
+        let isCarbitDomain = hostLower == "carbit.com.cn" || hostLower.hasSuffix(".carbit.com.cn")
+            || hostLower == "carbit.cn" || hostLower.hasSuffix(".carbit.cn")
+        let official = isCarbitDomain || ["carbitlink", "easyconn"].contains(schemeLower)
+        let legacy = schemeLower == "http" && components.path == "/connect" && (try? Self.ipv4(hostLower)) != nil
         guard official || legacy else { throw EasyConnWire.Failure.invalid("不是受支持的仪表连接二维码") }
         var fields: [String: String] = [:]
         for item in query.split(separator: "&", omittingEmptySubsequences: false) {
@@ -307,7 +320,8 @@ struct EasyConnInvitation {
             fields[name] = value
         }
         let action = fields["action"] ?? ""
-        let supportedAction = action == "wifi" || (official && (Int(action).map { $0 > 0 && ($0 & 8) != 0 } ?? false))
+        let supportedAction = action == "wifi"
+            || (official && (action.isEmpty || action == "connect" || (Int(action).map { $0 > 0 && ($0 & 8) != 0 } ?? false)))
         guard supportedAction, let network = fields["ssid"],
               let secret = fields["pwd"], !network.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               network.utf8.count <= 32, !network.contains("\0"),

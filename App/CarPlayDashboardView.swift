@@ -42,7 +42,7 @@ final class CarPlayDashboardView: UIView {
             stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor), stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -36)
         ])
 
-        let title = UILabel(); title.text = "车机投屏"; title.font = .systemFont(ofSize: 28, weight: .semibold)
+        let title = UILabel(); title.text = "ford carplay"; title.font = .systemFont(ofSize: 28, weight: .semibold)
         title.textColor = UIColor(red: 0.11, green: 0.19, blue: 0.24, alpha: 1)
         scan.setImage(UIImage(systemName: "qrcode.viewfinder", withConfiguration: UIImage.SymbolConfiguration(pointSize: 26)), for: .normal)
         scan.tintColor = title.textColor; scan.accessibilityLabel = "扫码连接车机"
@@ -130,7 +130,7 @@ final class CarPlayDashboardView: UIView {
             active: !state.identityReady,
             detail: state.identityReady
                 ? "认证三件套已校验通过，可随时开启本机 CarPlay。"
-                : "将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → 仪表投屏 → Identity」后返回本页。暂未放入时也可跳过本步，直接测车机亿连通道。"
+                : "将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → ford carplay → Identity」后返回本页。暂未放入时也可跳过本步，直接测车机亿连通道。"
         )
         guideSteps[1].configure(
             completed: state.headUnitConnected,
