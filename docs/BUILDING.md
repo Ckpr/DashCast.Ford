@@ -51,4 +51,4 @@ bash Tools/test_easyconn.sh
 bash Tools/build_unsigned_ipa.sh
 ```
 
-本地公开源码检查使用 `python3 Tools/validate_public_source.py`。构建脚本会拒绝包含认证材料的公开 IPA；不要向公共仓库添加证书、私钥、个人设置或日志。主应用显示名、Bundle ID 和安装身份沿用迁移前版本，迁移仓库不会自动更换安装身份。
+本地源码校验可使用 `python3 Tools/validate_public_source.py`。

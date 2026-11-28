@@ -17,6 +17,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var musicPlayback: CarPlayMusicControl.Playback?
     private var settings = InstrumentSettings.empty
     private var identity: AccessoryIdentity?
+    private var identityError: String?
+    private var carPlayStageMessage = ""
+    private var headUnitStatusMessage = ""
     private var running = false, displayedVideo = false
     private var carPlayControlConnected = false
     private var instrumentState = EasyConnSender.ConnectionState.disconnected
@@ -77,9 +80,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             let folder = try AccessoryIdentityStore.directory(bundled: bundled, documents: documents)
             identity = try AccessoryIdentityStore.load(from: folder)
+            identityError = nil
             let source = folder == bundled ? "安装包" : "应用文件夹 Identity"
             log("证书来源：\(source)；证书与私钥匹配，ECDSA 认证签名自检通过。")
-        } catch { log("认证错误：\(error.localizedDescription)") }
+        } catch {
+            identityError = error.localizedDescription
+            log("认证错误：\(error.localizedDescription)")
+        }
     }
     private func wireControls() {
         dashboard.start.addTarget(self, action: #selector(toggleCarPlay), for: .touchUpInside)
@@ -127,6 +134,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         video.onTouch = { [weak self] point, down in self?.receiver.touch(x: UInt16(clamping: Int(point.x)), y: UInt16(clamping: Int(point.y)), down: down) }
         sameDevice.onLog = { [weak self] in self?.log($0) }
+        sameDevice.onStage = { [weak self] stage in
+            guard let self else { return }
+            self.carPlayStageMessage = self.localizedCarPlayStage(stage)
+            self.refreshButtons()
+        }
         sameDevice.onFinished = { [weak self] in self?.sessionFailed($0) }
         pictureInPicture.onLog = { [weak self] in self?.log($0) }
         pictureInPicture.onStarted = { [weak self] in self?.endBackgroundTask() }
@@ -135,6 +147,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         pictureInPicture.onPlaybackChanged = { [weak self] playing in if playing { self?.video.resumeRendering() } else { self?.video.suspendRendering() } }
         pictureInPicture.attach(to: video.sampleBufferLayer)
         easyConn.onNeedsKeyframe = { [weak self] in self?.receiver.requestKeyframe() }
+        easyConn.onStatus = { [weak self] summary, _ in
+            guard let self else { return }
+            self.headUnitStatusMessage = summary
+            self.refreshButtons()
+        }
         easyConn.onTouch = { [weak self] x, y, down in
             guard let self, self.running, self.settings.forwardHeadUnitTouch else { return }
             self.receiver.touch(x: x, y: y, down: down)
@@ -171,24 +188,115 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             }
         }
     }
+    private func localizedCarPlayStage(_ stage: String) -> String {
+        if stage.contains("endpoint created") { return "已创建本机虚拟配件，正在建立 iAP2 链路…" }
+        if stage.contains("iAP2 link connected") { return "本机 iAP2 链路已连通，正在等待系统认证…" }
+        if stage.contains("accepted accessory authentication") { return "本机配件认证已通过，正在识别设备信息…" }
+        if stage.contains("accepted accessory identification") { return "设备识别已完成，等待系统下发 CarPlay 会话…" }
+        if stage.contains("CarPlay session requested") { return "已请求本机 CarPlay，正在等待 RTSP 控制连接…" }
+        if stage.contains("CarPlay control connected") { return "CarPlay 控制通道已连接，正在协商并等待画面…" }
+        return stage
+    }
     private func refreshButtons() {
         dashboard.start.configuration?.title = running ? "停止CarPlay" : "开启CarPlay"
         let normalColor = UIColor(red: 0.13, green: 0.20, blue: 0.24, alpha: 1)
-        dashboard.start.configuration?.baseForegroundColor = running ? .systemRed : normalColor
-        dashboard.start.isEnabled = running || identity != nil
-        dashboard.instrument.configuration?.title = instrumentState == .connected ? "断开仪表"
-            : instrumentState == .connecting ? (waitingForWiFi ? "等待 Wi-Fi · 取消" : discoveringInstrument && !tryingDiscoveredEndpoint ? "发现仪表 · 取消" : "连接中 · 取消") : "连接仪表"
+        dashboard.start.configuration?.baseForegroundColor = running ? .systemRed : (identity != nil ? normalColor : .secondaryLabel)
+        dashboard.start.isEnabled = true
+        dashboard.instrument.configuration?.title = instrumentState == .connected ? "断开车机"
+            : instrumentState == .connecting ? (waitingForWiFi ? "等待 Wi-Fi · 取消" : discoveringInstrument && !tryingDiscoveredEndpoint ? "发现车机 · 取消" : "连接中 · 取消") : "连接车机"
         dashboard.instrument.configuration?.baseForegroundColor = instrumentState == .connected ? .systemRed
             : instrumentState == .connecting ? .systemBlue : normalColor
         dashboard.scan.isEnabled = instrumentState == .disconnected
         let pipOpen = pictureInPicture.isActive || pictureInPicture.isStarting
-        // 暂时隐藏入口，保留手动画中画和全屏实现；点视频仍可全屏。
-        dashboard.expand.isHidden = true
+        dashboard.expand.isHidden = !(running && displayedVideo)
         dashboard.pictureInPicture.isHidden = true
         dashboard.pictureInPicture.setImage(UIImage(systemName: pipOpen ? "pip.exit" : "pip.enter"), for: .normal)
         dashboard.pictureInPicture.accessibilityLabel = pipOpen ? "关闭画中画" : "开启画中画"
+
+        let size = settings.resolvedDimensions
+        let sizeText = "\(size.width)×\(size.height)"
+        let headUnitText: String
+        let headUnitColor: UIColor
+        switch instrumentState {
+        case .connected:
+            let negotiated = settings.negotiatedWidth > 0 && settings.negotiatedHeight > 0
+                ? "\(settings.negotiatedWidth)×\(settings.negotiatedHeight)" : sizeText
+            headUnitText = "已连接 · \(negotiated)"
+            headUnitColor = .systemGreen
+        case .connecting:
+            headUnitText = waitingForWiFi ? "等待 Wi-Fi 网络就绪…"
+                : discoveringInstrument && !tryingDiscoveredEndpoint ? "正在发现车机亿连服务…"
+                : "正在协商车机投屏通道…"
+            headUnitColor = .systemBlue
+        case .disconnected:
+            headUnitText = headUnitStatusMessage == "连接异常" ? "连接异常（可查看 Logs）" : "未连接"
+            headUnitColor = headUnitStatusMessage == "连接异常" ? .systemOrange : .systemGray3
+        }
+
+        let carPlayText: String
+        let carPlayColor: UIColor
+        let previewBadgeText: String?
+        if running {
+            if displayedVideo {
+                carPlayText = "画面输出中 · \(sizeText)"
+                carPlayColor = .systemGreen
+                previewBadgeText = "本机 CarPlay · \(sizeText) · 点画面全屏"
+            } else if carPlayControlConnected {
+                carPlayText = "控制已连 · 等待视频流"
+                carPlayColor = .systemBlue
+                previewBadgeText = "正在等待 CarPlay 画面…"
+                dashboard.placeholder.update(title: "正在等待 CarPlay 画面",
+                    subtitle: carPlayStageMessage.isEmpty ? "CarPlay 控制通道已建立，等待系统输出视频流…" : carPlayStageMessage, active: true)
+            } else {
+                carPlayText = "正在建立本机连接…"
+                carPlayColor = .systemBlue
+                previewBadgeText = "本机 CarPlay 启动中…"
+                dashboard.placeholder.update(title: "正在建立本机 CarPlay 连接",
+                    subtitle: carPlayStageMessage.isEmpty ? "正在启动本机 RTSP 监听与 iAP2 握手…" : carPlayStageMessage, active: true)
+            }
+        } else if identity == nil {
+            carPlayText = "未就绪 · 缺少认证文件"
+            carPlayColor = .systemOrange
+            previewBadgeText = nil
+            dashboard.placeholder.update(title: "尚未加载认证文件",
+                subtitle: "将三件套放入文件 App → 仪表投屏 → Identity 后可开启 CarPlay；现在可先点「连接车机」测试亿连通道。", active: false)
+        } else {
+            carPlayText = "就绪 · 未开启（\(sizeText)）"
+            carPlayColor = .systemTeal
+            previewBadgeText = nil
+            dashboard.placeholder.update(title: "本机 CarPlay 画面",
+                subtitle: "点击「开启CarPlay」在本机显示画面并同步投屏到车机。", active: false)
+        }
+
+        let hint: String
+        if running && displayedVideo {
+            hint = instrumentState == .connected
+                ? "本机 CarPlay 画面已同步推送至车机（\(sizeText)），点击上方画面可横屏全屏操作。"
+                : "本机 CarPlay 画面已就绪（\(sizeText)），点击「连接车机」即可推送到车机大屏。"
+        } else if running {
+            hint = carPlayStageMessage.isEmpty ? "正在建立本机 CarPlay 会话，请保持手机已连接 Wi-Fi…" : carPlayStageMessage
+        } else if !carPlayStageMessage.isEmpty {
+            hint = carPlayStageMessage
+        } else if let identityError {
+            hint = identityError
+        } else if instrumentState == .connected {
+            hint = "车机已连接，当前显示占位画面；点击「开启CarPlay」即可切换为实时 CarPlay 画面。"
+        } else {
+            hint = "请按下方引导步骤连接车机无线 Wi-Fi，再点击「连接车机」或「开启CarPlay」。"
+        }
+
+        dashboard.updateStatus(headUnitText: headUnitText, headUnitColor: headUnitColor,
+            carPlayText: carPlayText, carPlayColor: carPlayColor, hint: hint, previewBadgeText: previewBadgeText)
+        dashboard.updateGuide(.init(
+            identityReady: identity != nil,
+            networkConfigured: settings.canConnect,
+            headUnitConnected: instrumentState == .connected,
+            carPlayRunning: running,
+            videoDisplayed: displayedVideo
+        ))
+
         backgroundExperiment.update(phase: running ? (displayedVideo ? "正在投屏" : "正在连接 CarPlay") : "CarPlay 已停止",
-            instrument: instrumentState == .connected ? "仪表已连接" : instrumentState == .connecting ? "仪表连接中" : "仪表未连接",
+            instrument: instrumentState == .connected ? "车机已连接" : instrumentState == .connecting ? "车机连接中" : "车机未连接",
             music: musicPlayback?.title ?? "播放状态未知")
     }
     var automationCarPlayState: DashCastCarPlayState {
@@ -211,6 +319,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         try requestCarPlayStart()
     }
     func automationStopCarPlay() {
+        carPlayStageMessage = ""
         stopCarPlay(reason: "快捷指令停止 CarPlay")
     }
     func automationConnectInstrument() throws {
@@ -222,15 +331,25 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         cancelInstrumentConnection()
     }
     @objc private func toggleCarPlay() {
-        if running { stopCarPlay(reason: "用户停止 CarPlay") } else { startCarPlay() }
+        if running {
+            carPlayStageMessage = ""
+            stopCarPlay(reason: "用户停止 CarPlay")
+        } else { startCarPlay() }
     }
     private func startCarPlay() {
         loadIdentityIfNeeded()
-        guard identity != nil else { return }
+        guard identity != nil else {
+            refreshButtons()
+            showMessage((identityError ?? "未找到认证文件。") + "\n\n请将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → 仪表投屏 → Identity」，返回应用后重试。")
+            return
+        }
         do { try requestCarPlayStart() }
         catch {
-            log("CarPlay 启动失败：\(error.localizedDescription)")
+            carPlayStageMessage = "CarPlay 启动失败：\(error.localizedDescription)"
+            log(carPlayStageMessage)
+            refreshButtons()
             if settings.ssid.isEmpty || !settings.passwordIsKnown { openSettings() }
+            else { showMessage(error.localizedDescription) }
         }
     }
     /// 共用启动入口；快捷指令失败时抛出错误，不在后台弹出设置页面。
@@ -256,6 +375,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         log("CarPlay 配置的控制端口：\(config.port)；实际监听端口以监听就绪日志为准。")
         log("请求 CarPlay 分辨率：\(value.resolutionSummary)（\(targetSize.width)×\(targetSize.height)）；实际视频尺寸以收到的码流为准。")
         running = true; carPlayControlConnected = false; musicPlayback = nil
+        carPlayStageMessage = "正在启动本机 CarPlay 监听（端口 \(config.port)）…"
         easyConn.resetVideo()
         log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
         updateKeepAlive(previous: nil)
@@ -468,7 +588,23 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         instrumentDiscovery?.cancel(); instrumentDiscovery = nil
         discoveredEndpoints = []; discoveringInstrument = false; discoveryFinished = false; tryingDiscoveredEndpoint = false
     }
-    @objc private func moreApplications() { showMessage("更多应用功能预留，敬请期待。") }
+    @objc private func moreApplications() {
+        let logName = DiagnosticFileLog.shared.fileURL.lastPathComponent
+        let message = """
+        1. 无线亿连测试（无需认证文件）：
+        在车机以分屏/半屏打开无线亿连 → iPhone 连接车机 Wi-Fi 并允许本地网络 → 扫码或在「设置」填写 Wi-Fi 名称和密码（IP 可留空自动发现）→ 点「连接车机」，成功时车机将显示占位图。
+
+        2. 开启本机 CarPlay：
+        将 certificate.p7b、leaf.cer、private.x963 放入「文件 App → 我的 iPhone → 仪表投屏 → Identity」，返回本页后点「开启CarPlay」。预览区出现画面后可点击全屏操作，车机支持直接触控。
+
+        3. 蒙迪欧 27 英寸屏建议：
+        默认「自动匹配车机」会按车机协商尺寸渲染；若车机全屏展开，可在「设置 → CarPlay 分辨率」选「2016 × 756（蒙迪欧半屏）」。声音请保持手机蓝牙连接车机。
+
+        4. 日志位置：
+        文件 App → 我的 iPhone → 仪表投屏 → Logs → \(logName)
+        """
+        showMessage(message)
+    }
     private func log(_ message: String) {
         DiagnosticFileLog.shared.append("[应用] " + message)
         NSLog("[TDSCarKit] %@", message)
@@ -503,7 +639,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         video.gestureRecognizers?.forEach { $0.isEnabled = false }
         let controller = CarPlayFullscreenViewController(surface: video)
         controller.onReturn = { [weak self] in
-            guard let self else { return }; self.fullscreen = nil; self.attachInlineVideo()
+            guard let self else { return }; self.fullscreen = nil; self.attachInlineVideo(); self.refreshButtons()
             self.video.gestureRecognizers?.forEach { $0.isEnabled = true }
             self.setNeedsUpdateOfSupportedInterfaceOrientations()
             #if !targetEnvironment(macCatalyst)
@@ -551,6 +687,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     /// 会话断开后保持停止状态，由用户手动重新开启。
     private func sessionFailed(_ reason: String) {
+        carPlayStageMessage = "CarPlay 会话已断开：\(reason)"
         stopCarPlay(reason: reason)
         log("会话已断开，请手动点击开启 CarPlay；返回前台不会自动重启。")
     }
