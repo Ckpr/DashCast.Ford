@@ -21,7 +21,7 @@ final class InstrumentDiagnosticWindow: UIWindow {
                     }
                     let message = pressTrace.record(id: AnyHashable(ObjectIdentifier(press)), phase: phase,
                         timestamp: press.timestamp, keyCode: press.key.map { Int($0.keyCode.rawValue) },
-                        pressType: press.type.rawValue, modifiers: press.key?.modifierFlags.rawValue ?? 0,
+                        pressType: press.type.rawValue, modifiers: UInt(bitPattern: press.key?.modifierFlags.rawValue ?? 0),
                         learning: InstrumentButtonLearning.shared.isLearning)
                     RuntimeDiagnostics.shared.record(message)
                 }
