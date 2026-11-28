@@ -4,7 +4,7 @@ import Foundation
 enum InstrumentSettingsSmoke {
     static func run() throws {
         let defaults = UserDefaults.standard
-        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "autoConnectInstrument", "autoStartCarPlay", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort"]
+        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "autoConnectInstrument", "autoStartCarPlay", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
         let previous = keys.map { ($0, defaults.object(forKey: $0)) }
         defer {
             for (key, value) in previous {
@@ -12,6 +12,15 @@ enum InstrumentSettingsSmoke {
                 else { defaults.removeObject(forKey: key) }
             }
         }
+        defaults.removeObject(forKey: "mediaButtonTest")
+        precondition(!InstrumentSettings.preferences().mediaButtonTest && !InstrumentSettings.empty.mediaButtonTest)
+        var mediaTest = InstrumentSettings.empty; mediaTest.mediaButtonTest = true
+        _ = try mediaTest.save()
+        precondition(InstrumentSettings.preferences().mediaButtonTest)
+        precondition(mediaTest.applying(try EasyConnInvitation(payload: "http://192.168.1.1/?ssid=Test&pwd=&ip=192.168.1.1")).mediaButtonTest)
+        mediaTest.mediaButtonTest = false; _ = try mediaTest.save()
+        precondition(!InstrumentSettings.preferences().mediaButtonTest)
+        print("PASS: media button experiment defaults off, persists opt-in/out and survives QR updates")
         defaults.removeObject(forKey: "carPlayPort")
         precondition(InstrumentSettings.preferences().carPlayPort == 7000)
         precondition(InstrumentSettings.empty.carPlayPort == 7000)

@@ -5,7 +5,7 @@ import AVFoundation
 final class InstrumentSettingsViewController: UITableViewController, UITextFieldDelegate {
     enum Purpose { case settings, connect }
     private enum Section: Int, CaseIterable {
-        case network, instrument, automatic, carPlay, background, learning, weather, about
+        case network, instrument, automatic, carPlay, background, mediaTest, learning, weather, about
         var title: String {
             switch self {
             case .network: return "网络设置"
@@ -13,6 +13,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             case .automatic: return "自动连接"
             case .carPlay: return "CarPlay"
             case .background: return "后台保活"
+            case .mediaTest: return "媒体按键实验"
             case .learning: return "按键学习"
             case .weather: return "天气"
             case .about: return "关于"
@@ -29,6 +30,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let background = UISwitch()
     private let liveActivity = UISwitch()
     private let silentAudio = UISwitch()
+    private let mediaTest = UISwitch()
     private let autoConnect = UISwitch()
     private let autoStart = UISwitch()
     private let squareCarPlay = UISwitch()
@@ -76,6 +78,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         liveActivity.isOn = draft.liveActivityKeepAlive; silentAudio.isOn = draft.silentAudioKeepAlive
         liveActivity.accessibilityLabel = "实时活动与 BLE 保活"
         silentAudio.accessibilityLabel = "静音音频保活"
+        mediaTest.isOn = draft.mediaButtonTest
+        mediaTest.accessibilityLabel = "媒体按键接收测试"
         autoConnect.isOn = draft.autoConnectInstrument; autoStart.isOn = draft.autoStartCarPlay
         autoConnect.accessibilityLabel = "打开 App 自动连接仪表"
         autoStart.accessibilityLabel = "连接仪表后自动开启 CarPlay"
@@ -118,6 +122,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         case .automatic: return 2
         case .carPlay: return 6
         case .background: return 3
+        case .mediaTest: return 1
         case .learning: return InstrumentButtonAction.allCases.count
         case .weather: return 2
         case .about: return 1
@@ -166,6 +171,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         } else if section == .background {
             cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活"][indexPath.row]
             cell.accessoryView = [background, liveActivity, silentAudio][indexPath.row]
+        } else if section == .mediaTest {
+            cell.textLabel?.text = "媒体按键接收测试"; cell.accessoryView = mediaTest
         } else if section == .learning {
             let action = InstrumentButtonAction.allCases[indexPath.row]
             cell.textLabel?.text = action.title; cell.detailTextLabel?.text = draft.buttonBindings.event(for: action)?.title ?? "未学习"
@@ -298,6 +305,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         value.carPlayPort = portNumber
         value.keepBackground = background.isOn; value.passwordIsKnown = true
         value.liveActivityKeepAlive = liveActivity.isOn; value.silentAudioKeepAlive = silentAudio.isOn
+        value.mediaButtonTest = mediaTest.isOn
         value.autoConnectInstrument = autoConnect.isOn; value.autoStartCarPlay = autoStart.isOn
         value.squareCarPlay = squareCarPlay.isOn
         value.rightHandDrive = drivingSide.selectedSegmentIndex == 1

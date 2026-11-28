@@ -5,17 +5,18 @@ import AVFoundation
 
 /// 音频流和真实 PiP 共享媒体会话，任何一方结束都不能停用其他使用者。
 final class PlaybackAudioSession {
-    enum Owner: Equatable { case pictureInPicture, playback, microphone, silentKeepAlive }
+    enum Owner: Equatable { case pictureInPicture, playback, microphone, silentKeepAlive, mediaButtonTest }
     struct Configuration: Equatable {
         let pictureInPicture: Bool
         let microphone: Bool
+        var exclusiveMediaTest: Bool = false
     }
     static let shared = PlaybackAudioSession(apply: { configuration in
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         if let configuration {
             // 本机接收时音乐源也在同一 iPhone；独占激活会打断 Music 并让源进度停止。
-            var options: AVAudioSession.CategoryOptions = [.mixWithOthers]
+            var options: AVAudioSession.CategoryOptions = configuration.exclusiveMediaTest ? [] : [.mixWithOthers]
             if configuration.microphone { options.insert(.defaultToSpeaker) }
             try session.setCategory(configuration.microphone ? .playAndRecord : .playback,
                 mode: configuration.pictureInPicture && !configuration.microphone ? .moviePlayback : .default, options: options)
@@ -34,7 +35,7 @@ final class PlaybackAudioSession {
     func acquire(_ token: UUID, owner: Owner) throws {
         lock.lock(); defer { lock.unlock() }
         var candidate = owners; candidate[token] = owner
-        let config = Configuration(pictureInPicture: candidate.values.contains(.pictureInPicture), microphone: candidate.values.contains(.microphone))
+        let config = Configuration(pictureInPicture: candidate.values.contains(.pictureInPicture), microphone: candidate.values.contains(.microphone), exclusiveMediaTest: candidate.values.contains(.mediaButtonTest))
         let changed = config != applied
         do { if changed { try apply(config); applied = config } }
         catch { onEvent?("申请失败 owner=\(owner) error=\(error)"); throw error }
@@ -45,7 +46,7 @@ final class PlaybackAudioSession {
         lock.lock(); defer { lock.unlock() }
         guard let owner = owners[token] else { return }
         var candidate = owners; candidate.removeValue(forKey: token)
-        let config = candidate.isEmpty ? nil : Configuration(pictureInPicture: candidate.values.contains(.pictureInPicture), microphone: candidate.values.contains(.microphone))
+        let config = candidate.isEmpty ? nil : Configuration(pictureInPicture: candidate.values.contains(.pictureInPicture), microphone: candidate.values.contains(.microphone), exclusiveMediaTest: candidate.values.contains(.mediaButtonTest))
         let changed = config != applied
         do { if changed { try apply(config); applied = config } }
         catch { onEvent?("释放失败 owner=\(owner) error=\(error)"); throw error }

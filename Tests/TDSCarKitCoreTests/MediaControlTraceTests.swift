@@ -32,5 +32,9 @@ final class MediaControlTraceTests: XCTestCase {
         XCTAssertTrue(trace.command(.seekBackward, seekBeginning: true, timestamp: 101, learning: false).contains("开始寻位"))
         XCTAssertTrue(trace.command(.seekBackward, seekBeginning: false, timestamp: .nan, learning: false).contains("结束寻位"))
         XCTAssertEqual(trace.mediaEvents, 3)
+        let test = trace.command(.pause, timestamp: 102, learning: false, testMode: true)
+        XCTAssertTrue(test.contains("测试播放器处理"))
+        XCTAssertFalse(test.contains("未执行"))
+        XCTAssertEqual(trace.mediaEvents, 4)
     }
 }

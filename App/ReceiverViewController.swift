@@ -59,6 +59,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         mediaControlDiagnostics.start()
         do { settings = try InstrumentSettings.load() }
         catch { settings = InstrumentSettings.preferences(); log("无法读取已保存的 Wi-Fi 密码，请在设置中重新输入。") }
+        mediaControlDiagnostics.setTestEnabled(settings.mediaButtonTest)
         loadIdentityIfNeeded()
         refreshButtons()
         RuntimeDiagnostics.shared.record("应用启动 pid=\(ProcessInfo.processInfo.processIdentifier)，构建=\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "未知")")
@@ -354,6 +355,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func applySettings(_ value: InstrumentSettings) {
         let previous = settings; settings = value
+        mediaControlDiagnostics.setTestEnabled(value.mediaButtonTest)
         if (waitingForWiFi || discoveringInstrument) && (previous.host != value.host || previous.ssid != value.ssid || previous.password != value.password || previous.discoverInstrument != value.discoverInstrument) {
             cancelInstrumentConnection()
         }

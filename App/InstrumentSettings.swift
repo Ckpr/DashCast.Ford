@@ -13,6 +13,7 @@ struct InstrumentSettings: Equatable {
     var keepBackground: Bool
     var liveActivityKeepAlive: Bool = false
     var silentAudioKeepAlive: Bool = true
+    var mediaButtonTest: Bool = false
     var autoConnectInstrument: Bool = false
     var autoStartCarPlay: Bool = false
     var wifiChannel: UInt8 = 36
@@ -43,6 +44,7 @@ struct InstrumentSettings: Equatable {
             keepBackground: defaults.bool(forKey: "keepLocalConnectionInBackground"),
             liveActivityKeepAlive: defaults.bool(forKey: "liveActivityBLEKeepAlive"),
             silentAudioKeepAlive: defaults.object(forKey: "silentAudioKeepAlive") as? Bool ?? true,
+            mediaButtonTest: defaults.bool(forKey: "mediaButtonTest"),
             autoConnectInstrument: defaults.bool(forKey: "autoConnectInstrument"),
             autoStartCarPlay: defaults.bool(forKey: "autoStartCarPlay"),
             wifiChannel: UInt8(exactly: defaults.integer(forKey: "wifiChannel")).flatMap { (1...196).contains($0) ? $0 : nil } ?? 36,
@@ -95,6 +97,7 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.keepBackground, forKey: "keepLocalConnectionInBackground")
         defaults.set(value.liveActivityKeepAlive, forKey: "liveActivityBLEKeepAlive")
         defaults.set(value.silentAudioKeepAlive, forKey: "silentAudioKeepAlive")
+        defaults.set(value.mediaButtonTest, forKey: "mediaButtonTest")
         defaults.set(value.autoConnectInstrument, forKey: "autoConnectInstrument")
         defaults.set(value.autoStartCarPlay, forKey: "autoStartCarPlay")
         defaults.set(Int(value.wifiChannel), forKey: "wifiChannel")
