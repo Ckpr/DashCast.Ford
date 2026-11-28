@@ -15,6 +15,7 @@ struct InstrumentSettings: Equatable {
     var silentAudioKeepAlive: Bool = true
     var autoConnectInstrument: Bool = false
     var autoStartCarPlay: Bool = false
+    var autoStopCarPlayOnDisconnect: Bool = false
     var wifiChannel: UInt8 = 36
     var squareCarPlay: Bool = false
     var discoverInstrument: Bool = false
@@ -46,6 +47,7 @@ struct InstrumentSettings: Equatable {
             silentAudioKeepAlive: defaults.object(forKey: "silentAudioKeepAlive") as? Bool ?? true,
             autoConnectInstrument: defaults.bool(forKey: "autoConnectInstrument"),
             autoStartCarPlay: defaults.bool(forKey: "autoStartCarPlay"),
+            autoStopCarPlayOnDisconnect: defaults.bool(forKey: "autoStopCarPlayOnDisconnect"),
             wifiChannel: UInt8(exactly: defaults.integer(forKey: "wifiChannel")).flatMap { (1...196).contains($0) ? $0 : nil } ?? 36,
             squareCarPlay: defaults.bool(forKey: "squareCarPlay"),
             discoverInstrument: defaults.bool(forKey: "discoverInstrument"),
@@ -97,6 +99,7 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.silentAudioKeepAlive, forKey: "silentAudioKeepAlive")
         defaults.set(value.autoConnectInstrument, forKey: "autoConnectInstrument")
         defaults.set(value.autoStartCarPlay, forKey: "autoStartCarPlay")
+        defaults.set(value.autoStopCarPlayOnDisconnect, forKey: "autoStopCarPlayOnDisconnect")
         defaults.set(Int(value.wifiChannel), forKey: "wifiChannel")
         defaults.set(value.squareCarPlay, forKey: "squareCarPlay")
         defaults.set(value.discoverInstrument, forKey: "discoverInstrument")

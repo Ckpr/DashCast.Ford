@@ -4,7 +4,7 @@ import Foundation
 enum InstrumentSettingsSmoke {
     static func run() throws {
         let defaults = UserDefaults.standard
-        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "autoConnectInstrument", "autoStartCarPlay", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
+        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
         let previous = keys.map { ($0, defaults.object(forKey: $0)) }
         defer {
             for (key, value) in previous {
@@ -53,6 +53,8 @@ enum InstrumentSettingsSmoke {
         defaults.removeObject(forKey: "silentAudioKeepAlive")
         defaults.removeObject(forKey: "autoConnectInstrument")
         defaults.removeObject(forKey: "autoStartCarPlay")
+        defaults.removeObject(forKey: "autoStopCarPlayOnDisconnect")
+        precondition(!InstrumentSettings.preferences().autoStopCarPlayOnDisconnect && !InstrumentSettings.empty.autoStopCarPlayOnDisconnect)
         defaults.removeObject(forKey: "squareCarPlay")
         precondition(!InstrumentSettings.preferences().squareCarPlay)
         precondition(!InstrumentSettings.preferences().autoConnectInstrument && !InstrumentSettings.preferences().autoStartCarPlay)
@@ -161,7 +163,17 @@ enum InstrumentSettingsSmoke {
                 precondition(scanned.autoConnectInstrument == connect && scanned.autoStartCarPlay == start)
             }
         }
+        for stop in [false, true] {
+            var value = InstrumentSettings.empty
+            value.autoStopCarPlayOnDisconnect = stop
+            _ = try value.save()
+            let restored = InstrumentSettings.preferences()
+            precondition(restored.autoStopCarPlayOnDisconnect == stop)
+            precondition(restored.applying(invitation).autoStopCarPlayOnDisconnect == stop)
+            precondition(restored.applying(carQR).autoStopCarPlayOnDisconnect == stop)
+        }
         print("PASS: auto-connect defaults/persistence/QR preservation and complete network configuration requirements")
+        print("PASS: auto-stop on instrument disconnect defaults off, persists both states and survives IP/no-IP QR updates")
         for live in [false, true] {
             for silent in [false, true] {
                 var settings = InstrumentSettings.empty

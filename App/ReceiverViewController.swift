@@ -149,6 +149,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             if state == .connected { self.stopInstrumentDiscovery() }
             let wasConnected = self.instrumentState == .connected
             self.instrumentState = state; self.refreshButtons()
+            if state == .disconnected { self.stopCarPlayAfterInstrumentDisconnect(wasConnected: wasConnected) }
             if state == .connected, !wasConnected, self.settings.autoStartCarPlay, !self.running {
                 self.log("仪表连接成功，按设置自动开启 CarPlay。")
                 self.startCarPlay()
@@ -398,10 +399,17 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     /// 同时取消网络等待与后续编码/连接回调，避免取消后被旧请求再次连上。
     private func cancelInstrumentConnection() {
+        let wasConnected = instrumentState == .connected
         instrumentRequest = UUID(); wifiWaiter?.cancel(); wifiWaiter = nil
         stopInstrumentDiscovery()
         waitingForWiFi = false; instrumentState = .disconnected
         refreshButtons(); easyConn.stop(); log("仪表连接或网络等待已取消。")
+        stopCarPlayAfterInstrumentDisconnect(wasConnected: wasConnected)
+    }
+    /// 仅处理已连接仪表的断开；首次连接失败、取消等待和重复回调不停止独立运行的 CarPlay。
+    private func stopCarPlayAfterInstrumentDisconnect(wasConnected: Bool) {
+        guard wasConnected, settings.autoStopCarPlayOnDisconnect, running else { return }
+        stopCarPlay(reason: "仪表已断开，按设置自动停止 CarPlay")
     }
     private func beginInstrumentDiscovery(_ value: InstrumentSettings, request: UUID) {
         discoveringInstrument = true; discoveryFinished = false; tryingDiscoveredEndpoint = false

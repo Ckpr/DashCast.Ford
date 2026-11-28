@@ -30,6 +30,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let silentAudio = UISwitch()
     private let autoConnect = UISwitch()
     private let autoStart = UISwitch()
+    private let autoStop = UISwitch()
     private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: NSObjectProtocol?
@@ -75,6 +76,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         autoConnect.isOn = draft.autoConnectInstrument; autoStart.isOn = draft.autoStartCarPlay
         autoConnect.accessibilityLabel = "打开 App 自动连接仪表"
         autoStart.accessibilityLabel = "连接仪表后自动开启 CarPlay"
+        autoStop.isOn = draft.autoStopCarPlayOnDisconnect
+        autoStop.accessibilityLabel = "仪表断开后自动停止 CarPlay"
         squareCarPlay.isOn = draft.squareCarPlay; squareCarPlay.accessibilityLabel = "CarPlay 方角画面"
         drivingSide.selectedSegmentIndex = draft.rightHandDrive ? 1 : 0
         drivingSide.accessibilityLabel = "CarPlay 驾驶位置"
@@ -97,7 +100,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         switch group {
         case .network: return 3
         case .instrument: return 1
-        case .automatic: return 2
+        case .automatic: return 3
         case .carPlay: return 6
         case .background: return 3
         case .weather: return 2
@@ -131,8 +134,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             cell.textLabel?.text = "连接仪表"; cell.textLabel?.textColor = .systemBlue
             cell.textLabel?.textAlignment = .center; cell.selectionStyle = .default
         } else if section == .automatic {
-            cell.textLabel?.text = ["打开 App 自动连接仪表", "连接仪表后自动开启 CarPlay"][indexPath.row]
-            cell.textLabel?.numberOfLines = 0; cell.accessoryView = [autoConnect, autoStart][indexPath.row]
+            cell.textLabel?.text = ["打开 App 自动连接仪表", "连接仪表后自动开启 CarPlay", "仪表断开后自动停止 CarPlay"][indexPath.row]
+            cell.textLabel?.numberOfLines = 0; cell.accessoryView = [autoConnect, autoStart, autoStop][indexPath.row]
         } else if section == .carPlay {
             switch indexPath.row {
             case 0: cell.textLabel?.text = "声音输出"; cell.detailTextLabel?.text = "本机输出（iPhone）"
@@ -227,6 +230,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         value.keepBackground = background.isOn; value.passwordIsKnown = true
         value.liveActivityKeepAlive = liveActivity.isOn; value.silentAudioKeepAlive = silentAudio.isOn
         value.autoConnectInstrument = autoConnect.isOn; value.autoStartCarPlay = autoStart.isOn
+        value.autoStopCarPlayOnDisconnect = autoStop.isOn
         value.squareCarPlay = squareCarPlay.isOn
         value.rightHandDrive = drivingSide.selectedSegmentIndex == 1
         return value
