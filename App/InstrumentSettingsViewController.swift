@@ -111,7 +111,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? { nil }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let section = Section(rawValue: indexPath.section)
-        let detail = purpose == .settings && ((section == .carPlay && [0,1,3].contains(indexPath.row)) || section == .learning || section == .weather || section == .about)
+        let detail = purpose == .settings && ((section == .carPlay && [0,1,3].contains(indexPath.row)) || section == .weather || section == .about)
         let cell = UITableViewCell(style: detail ? .value1 : .default, reuseIdentifier: nil)
         cell.selectionStyle = .none
         if section == .network || section == .instrument {

@@ -102,7 +102,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         backgroundExperiment.onLog = { RuntimeDiagnostics.shared.record("[后台实验] " + $0) }
         silentKeepAlive.onLog = { RuntimeDiagnostics.shared.record("[静音保活] " + $0) }
-        localVolume.onLog = { RuntimeDiagnostics.shared.record("[本机媒体音量] " + $0) }
         sameDevice.onPlayback = { [weak self] state in
             guard let self else { return }
             self.musicPlayback = state
