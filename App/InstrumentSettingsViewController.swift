@@ -32,6 +32,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let autoStart = UISwitch()
     private let autoStop = UISwitch()
     private let squareCarPlay = UISwitch()
+    private let headUnitTouch = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: NSObjectProtocol?
     var onSaved: ((InstrumentSettings) -> Void)?
@@ -79,6 +80,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         autoStop.isOn = draft.autoStopCarPlayOnDisconnect
         autoStop.accessibilityLabel = "仪表断开后自动停止 CarPlay"
         squareCarPlay.isOn = draft.squareCarPlay; squareCarPlay.accessibilityLabel = "CarPlay 方角画面"
+        headUnitTouch.isOn = draft.forwardHeadUnitTouch; headUnitTouch.accessibilityLabel = "车机触控回传"
         drivingSide.selectedSegmentIndex = draft.rightHandDrive ? 1 : 0
         drivingSide.accessibilityLabel = "CarPlay 驾驶位置"
         tableView.keyboardDismissMode = .interactive
@@ -101,7 +103,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         case .network: return 3
         case .instrument: return 1
         case .automatic: return 3
-        case .carPlay: return 6
+        case .carPlay: return 7
         case .background: return 3
         case .weather: return 2
         case .about: return 1
@@ -143,8 +145,12 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
                 cell.textLabel?.text = "当前实际输出"; cell.detailTextLabel?.text = currentAudioOutput()
                 cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
             case 2: cell.textLabel?.text = "左右舵"; cell.accessoryView = drivingSide
-            case 3: cell.textLabel?.text = "CarPlay 分辨率"; cell.detailTextLabel?.text = draft.resolution.title
-            case 4: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
+            case 3:
+                cell.textLabel?.text = "CarPlay 分辨率"; cell.detailTextLabel?.text = draft.resolutionSummary
+                cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
+                cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
+            case 4: cell.textLabel?.text = "车机触控回传"; cell.accessoryView = headUnitTouch
+            case 5: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
             default: cell.textLabel?.text = "CarPlay 控制端口"; cell.accessoryView = carPlayPort
             }
         } else if section == .background {
@@ -168,10 +174,29 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if purpose == .connect { if indexPath.section == 2 { save() }; return }
-        if indexPath.section == Section.weather.rawValue {
+        if indexPath.section == Section.carPlay.rawValue && indexPath.row == 3 {
+            selectResolution(at: indexPath)
+        } else if indexPath.section == Section.weather.rawValue {
             if indexPath.row == 0 { chooseWeatherCache() }
             else if let url = URL(string: "https://open-meteo.com/") { UIApplication.shared.open(url) }
         }
+    }
+    private func selectResolution(at indexPath: IndexPath) {
+        let picker = UIAlertController(title: "CarPlay 分辨率", message: "保存后重新开启 CarPlay 生效。“自动匹配车机”会按车机亿连协商尺寸渲染。", preferredStyle: .actionSheet)
+        for resolution in InstrumentSettings.Resolution.allCases {
+            let title = resolution.title + (resolution == draft.resolution ? " ✓" : "")
+            picker.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                guard let self else { return }
+                self.draft.resolution = resolution
+                self.tableView.reloadRows(at: [indexPath], with: .none)
+            })
+        }
+        picker.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = picker.popoverPresentationController {
+            popover.sourceView = tableView.cellForRow(at: indexPath) ?? view
+            popover.sourceRect = popover.sourceView?.bounds ?? .zero
+        }
+        present(picker, animated: true)
     }
     private func chooseWeatherCache() {
         let alert = UIAlertController(title: "天气缓存时间", message: nil, preferredStyle: .actionSheet)
@@ -231,6 +256,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         value.liveActivityKeepAlive = liveActivity.isOn; value.silentAudioKeepAlive = silentAudio.isOn
         value.autoConnectInstrument = autoConnect.isOn; value.autoStartCarPlay = autoStart.isOn
         value.autoStopCarPlayOnDisconnect = autoStop.isOn
+        value.forwardHeadUnitTouch = headUnitTouch.isOn
         value.squareCarPlay = squareCarPlay.isOn
         value.rightHandDrive = drivingSide.selectedSegmentIndex == 1
         return value

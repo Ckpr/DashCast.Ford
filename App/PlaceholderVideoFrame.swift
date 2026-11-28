@@ -24,7 +24,7 @@ enum PlaceholderVideoFrame {
     /// 在工作队列调用，输出包含 SPS/PPS 所需格式信息的同步样本。
     static func encode(_ image: CGImage) throws -> CMSampleBuffer {
         let width = image.width, height = image.height
-        guard (16...2048).contains(width), (16...2048).contains(height) else { throw Failure.unavailable }
+        guard (16...4096).contains(width), (16...4096).contains(height) else { throw Failure.unavailable }
         var buffer: CVPixelBuffer?
         let pixelStatus = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
             [kCVPixelBufferCGImageCompatibilityKey: true, kCVPixelBufferCGBitmapContextCompatibilityKey: true] as CFDictionary, &buffer)

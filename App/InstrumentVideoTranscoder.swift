@@ -4,7 +4,7 @@ import VideoToolbox
 import CoreImage
 import CoreGraphics
 
-/// 在发送队列串行调用：解码原始 H.264，等比缩放并重新编码为仪表专用 Baseline 码流。
+/// 在发送队列串行调用：解码原始 H.264，等比缩放并重新编码为车机/仪表专用 Baseline 码流。
 final class InstrumentVideoTranscoder {
     private final class DecodedFrame {
         var status: OSStatus = noErr
@@ -21,6 +21,7 @@ final class InstrumentVideoTranscoder {
     private var epoch: CMTime?
     private var lastOutputTime: CMTime?
     private var forceIDR = true
+    private(set) var target = InstrumentVideoProfile.defaultTarget
     private(set) var needsInputKeyframe = true
     private lazy var context = CIContext(options: [.cacheIntermediates: false])
 
@@ -28,12 +29,18 @@ final class InstrumentVideoTranscoder {
         case operation(String, OSStatus), unavailable(String)
         var errorDescription: String? {
             switch self {
-            case .operation(let name, let status): return "仪表视频转码 \(name) 失败：\(status)"
-            case .unavailable(let message): return "仪表视频转码：" + message
+            case .operation(let name, let status): return "车机视频转码 \(name) 失败：\(status)"
+            case .unavailable(let message): return "车机视频转码：" + message
             }
         }
     }
     deinit { reset() }
+    func configure(_ newTarget: InstrumentVideoProfile.Target) {
+        guard newTarget != target else { return }
+        target = newTarget
+        if let encoder { VTCompressionSessionInvalidate(encoder) }
+        encoder = nil; lastOutputTime = nil; forceIDR = true
+    }
     func reset() {
         if let decoder { VTDecompressionSessionInvalidate(decoder) }
         if let encoder { VTCompressionSessionInvalidate(encoder) }
@@ -70,7 +77,7 @@ final class InstrumentVideoTranscoder {
         needsInputKeyframe = false
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         if !forceOutput, let lastOutputTime,
-           CMTimeGetSeconds(CMTimeSubtract(now, lastOutputTime)) < 1.0 / Double(InstrumentVideoProfile.maximumFPS) {
+           CMTimeGetSeconds(CMTimeSubtract(now, lastOutputTime)) < 1.0 / Double(target.maximumFPS) {
             return nil
         }
         if encoder == nil { try createEncoder() }
@@ -78,7 +85,7 @@ final class InstrumentVideoTranscoder {
         var pixels: CVPixelBuffer?
         let allocation = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixels)
         guard allocation == kCVReturnSuccess, let pixels else { throw Failure.operation("分配编码画面", allocation) }
-        let width = InstrumentVideoProfile.width, height = InstrumentVideoProfile.height
+        let width = target.width, height = target.height
         let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
         let source = CIImage(cvPixelBuffer: image)
         let scale = min(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
@@ -90,7 +97,7 @@ final class InstrumentVideoTranscoder {
         let origin = epoch ?? now
         epoch = origin
         let presentation = CMTimeSubtract(now, origin)
-        let duration = CMTime(value: 1, timescale: Int32(InstrumentVideoProfile.maximumFPS))
+        let duration = CMTime(value: 1, timescale: Int32(target.maximumFPS))
         let result = EncodedFrame()
         let properties = forceIDR ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
         let status = VTCompressionSessionEncodeFrame(encoder, imageBuffer: pixels, presentationTimeStamp: presentation,
@@ -111,23 +118,23 @@ final class InstrumentVideoTranscoder {
 
     private func createEncoder() throws {
         let attributes: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey: InstrumentVideoProfile.width, kCVPixelBufferHeightKey: InstrumentVideoProfile.height,
+            kCVPixelBufferWidthKey: target.width, kCVPixelBufferHeightKey: target.height,
             kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true]
-        let status = VTCompressionSessionCreate(allocator: kCFAllocatorDefault, width: Int32(InstrumentVideoProfile.width),
-            height: Int32(InstrumentVideoProfile.height), codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
+        let status = VTCompressionSessionCreate(allocator: kCFAllocatorDefault, width: Int32(target.width),
+            height: Int32(target.height), codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
             imageBufferAttributes: attributes as CFDictionary, compressedDataAllocator: nil, outputCallback: nil,
             refcon: nil, compressionSessionOut: &encoder)
         guard status == noErr, let encoder else { throw Failure.operation("创建编码器", status) }
         // 预留少量码率给 Annex B 参数集和帧边界；网络协议自身仍有额外开销。
-        let byteLimit = max(1, InstrumentVideoProfile.bitrate * 99 / 100 / 8)
+        let byteLimit = max(1, target.bitrate * 99 / 100 / 8)
         let limits = [NSNumber(value: byteLimit), NSNumber(value: 1)] as CFArray
         let properties: [(CFString, CFTypeRef)] = [
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue),
             (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse),
-            (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_3_0),
-            (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: InstrumentVideoProfile.maximumFPS)),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: InstrumentVideoProfile.maximumFPS)),
-            (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: InstrumentVideoProfile.bitrate)),
+            (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel),
+            (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: target.maximumFPS)),
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: target.maximumFPS)),
+            (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: target.bitrate)),
             (kVTCompressionPropertyKey_DataRateLimits, limits)]
         for (key, value) in properties {
             let result = VTSessionSetProperty(encoder, key: key, value: value)

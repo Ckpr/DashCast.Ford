@@ -9,9 +9,51 @@ enum EasyConnWire {
         var errorDescription: String? { if case .invalid(let message) = self { return message }; return nil }
     }
     struct Packet { let command: UInt32; let body: Data }
+    struct TouchEvent: Equatable {
+        enum Phase: Equatable { case down, move, up }
+        let phase: Phase
+        let x: Int
+        let y: Int
+        let slot: Int
+        var isDown: Bool { phase != .up }
+    }
     struct BusinessObservation {
         let message: String
         let reply: UInt32?
+    }
+
+    /// 解析标准 10 字节 0x40010 单指触摸事件；按键事件（keyCode != 0）与多指副触点返回 nil。
+    static func touchEvent(from packet: Packet) -> TouchEvent? {
+        guard packet.command == 0x40010, packet.body.count == 10 else { return nil }
+        let eventType = Int(integer(packet.body, 0, 2))
+        let x = Int(integer(packet.body, 2, 2))
+        let y = Int(integer(packet.body, 4, 2))
+        let slot = Int(integer(packet.body, 6, 2))
+        let keyCode = Int(integer(packet.body, 8, 2))
+        guard keyCode == 0, slot == 0 else { return nil }
+        let phase: TouchEvent.Phase
+        switch eventType & 0xFF {
+        case 0: phase = .down
+        case 2: phase = .move
+        case 1, 3: phase = .up
+        default: return nil
+        }
+        return TouchEvent(phase: phase, x: x, y: y, slot: slot)
+    }
+
+    /// 将车机画面坐标反向映射回等比缩放前的 CarPlay 逻辑坐标；宽高一致时为精确 1:1 映射。
+    static func mapTouch(x: Int, y: Int, captureWidth: Int, captureHeight: Int,
+                         sourceWidth: Int, sourceHeight: Int) -> (x: UInt16, y: UInt16)? {
+        guard captureWidth > 0, captureHeight > 0, sourceWidth > 0, sourceHeight > 0 else { return nil }
+        let scale = min(Double(captureWidth) / Double(sourceWidth), Double(captureHeight) / Double(sourceHeight))
+        guard scale > 0 else { return nil }
+        let originX = (Double(captureWidth) - Double(sourceWidth) * scale) / 2.0
+        let originY = (Double(captureHeight) - Double(sourceHeight) * scale) / 2.0
+        let mappedX = Int(((Double(x) - originX) / scale).rounded())
+        let mappedY = Int(((Double(y) - originY) / scale).rounded())
+        let clampedX = min(max(mappedX, 0), sourceWidth - 1)
+        let clampedY = min(max(mappedY, 0), sourceHeight - 1)
+        return (UInt16(clamping: clampedX), UInt16(clamping: clampedY))
     }
 
     /// 仅记录按键相关能力；不输出仪表标识、蓝牙名称、令牌或完整握手 JSON。
@@ -192,8 +234,8 @@ enum EasyConnWire {
             orientation = Int(integer(data, 26, 1)); displayID = Int(integer(data, 27, 1))
             videoType = Int(integer(data, 28, 1)); supportExtendedProtocol = Int(integer(data, 29, 1))
             reserved = integer(data, 30, 2)
-            guard (16...2048).contains(width), (16...2048).contains(height) else {
-                throw Failure.invalid("视频尺寸不支持：\(width)×\(height)，范围 16–2048")
+            guard (16...4096).contains(width), (16...4096).contains(height) else {
+                throw Failure.invalid("视频尺寸不支持：\(width)×\(height)，范围 16–4096")
             }
             guard encoder == 2 else { throw Failure.invalid("仅支持 H.264，实际 encoder=\(encoder)") }
             guard (0...60).contains(framesPerSecond) else { throw Failure.invalid("帧率不支持：fps=\(framesPerSecond)，范围 0–60") }

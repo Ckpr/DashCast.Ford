@@ -67,7 +67,7 @@ def close_all():
         s.close()
     connections.clear()
 try:
-    for run in range(3):
+    for run in range(4):
         if run:
             time.sleep(.5)
             (root / 'command').write_text('restart')
@@ -101,21 +101,25 @@ try:
             assert len(control(control_stream, 48)) == 8
         # Cycle 3 reproduces the real Haojue cluster: 0x0010 is the first
         # control packet, with no preceding 0x0030 version query.
+        # Cycle 4 reproduces a Ford Mondeo half-screen EasyConn display (2016x756 @ 30fps / 8Mbps).
 
+        target_w, target_h, target_fps, target_bitrate = (2016, 756, 30, 8_000_000) if run == 3 else (800, 384, 0, 4_194_304)
         config = bytearray(32)
-        struct.pack_into('<HHI', config, 0, 800, 384, 0)
+        struct.pack_into('<HHI', config, 0, target_w, target_h, target_fps)
         struct.pack_into('<I', config, 8, 2)
-        struct.pack_into('<HHI', config, 16, 40, 60000, 4_194_304)
+        struct.pack_into('<HHI', config, 16, 40, 60000, target_bitrate)
         if run == 2:
             struct.pack_into('<I', config, 12, 2)
             config[24:32] = bytes([9, 1, 1, 0, 0, 1, 7, 0])
         actual = control(control_stream, 16, config)
-        assert struct.unpack('<IHH', actual[:8]) == (2, 800, 384)
+        assert struct.unpack('<IHH', actual[:8]) == (2, target_w, target_h)
         assert actual[8:] == (b'\x00' if run == 2 else b''), 'Only base protocol support may be advertised'
         assert control(control_stream, 64) == b'', 'Heartbeat must preserve configured phase'
         if run == 2:
             print('PASS: 800x384 H264 request with nonzero capabilities and explicit base-protocol reply')
-        print(f'PASS: cycle {run + 1}: capture quality accepted; reply preserves actual source dimensions, standard ports and raw payload')
+        if run == 3:
+            print('PASS: 2016x756 Ford Mondeo half-screen H264 negotiation with 30fps and 8Mbps bitrate')
+        print(f'PASS: cycle {run + 1}: capture quality accepted; reply preserves negotiated dimensions, standard ports and raw payload')
         if run == 2:
             print('PASS: direct 0x0010 capture negotiation without optional version query')
         control(control_stream, 112)
@@ -136,7 +140,7 @@ try:
         for command, payload in [(0x40010, bytes(10)), (0x10351, b''), (0x80000010, b'')]:
             forward.sendall(business(command, payload))
         request(forward, 0x70000000)  # no extra replies to one-way/response/error packets
-        print('PASS: button capture, bad JSON, unknown commands and one-way input preserve video connection and heartbeat')
+        print('PASS: button capture, touch forwarding, bad JSON, unknown commands and one-way input preserve video connection and heartbeat')
         # 源画面已在连接仪表之前产生，此时没有任何新帧，IDR 请求也不会制造新帧。
         # 首次拉取必须直接取得完整可解码的现有画面，不能依赖后续滑动或动画。
         data.sendall(struct.pack('<HHI', 114, 0, 0))
@@ -144,8 +148,8 @@ try:
         assert startup, 'Static CarPlay source did not supply its first frame to a late receiver'
         startup_path = root / f'startup-{run}.h264'
         startup_path.write_bytes(startup)
-        subprocess.run([sys.argv[1], '--decode', str(startup_path)], check=True, timeout=20)
-        print(f'PASS: cycle {run + 1}: cached placeholder first pull decoded without a CarPlay source')
+        subprocess.run([sys.argv[1], '--decode', str(startup_path), str(target_w), str(target_h)], check=True, timeout=20)
+        print(f'PASS: cycle {run + 1}: cached placeholder first pull decoded at {target_w}x{target_h} without a CarPlay source')
         data.sendall(struct.pack('<HHI', 114, 0, 0))
         assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Placeholder must only be sent once'
 
@@ -180,7 +184,7 @@ try:
         assert idle, 'Stopping the source must supply a newly encoded placeholder'
         idle_path = root / f'idle-{run}.h264'
         idle_path.write_bytes(idle)
-        subprocess.run([sys.argv[1], '--decode', str(idle_path)], check=True, timeout=20)
+        subprocess.run([sys.argv[1], '--decode', str(idle_path), str(target_w), str(target_h)], check=True, timeout=20)
         data.sendall(struct.pack('<HHI', 114, 0, 0))
         assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Idle frame was repeated'
         print(f'PASS: cycle {run + 1}: placeholder -> live keyframes -> single placeholder on the same connection')
@@ -217,7 +221,7 @@ try:
     close_all()
     print('PASS: out-of-order control rejection retains command/phase snapshot without logging payload')
 
-    subprocess.run([sys.argv[1], '--decode', str(root / 'received.h264')], check=True, timeout=20)
+    subprocess.run([sys.argv[1], '--decode', str(root / 'received.h264'), '2016', '756'], check=True, timeout=20)
 finally:
     close_all()
     listener.close()

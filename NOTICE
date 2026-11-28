@@ -1,18 +1,26 @@
-DashCast.Haojue — 仪表投屏
+DashCast.Ford — CarPlay 亿连投屏（福特车机适配版）
 
 Project lineage
 --------------
-This is an independently maintained derivative of tds-car-kit:
+This repository is a modified derivative of shaoqilan/DashCast.Haojue:
+https://github.com/shaoqilan/DashCast.Haojue (base commit 76f193d, version 1.0.0, build 50),
+which itself is an independently maintained derivative of thomasdye12/tds-car-kit:
 https://github.com/thomasdye12/tds-car-kit
 
-Migration baseline: shaoqilan/tds-car-kit, commit
+Upstream migration baseline: shaoqilan/tds-car-kit, commit
 764ff9aa6a8af7064be4c39c7241481757068798 (version 1.0.0, build 36).
 https://github.com/shaoqilan/tds-car-kit/tree/764ff9aa6a8af7064be4c39c7241481757068798
 
-Modifications maintained here include the native iPhone instrument projection UI,
-EasyConn interoperability, QR/network discovery, learned handlebar controls,
-local media-volume controls, background options, file-based identity loading,
-diagnostics and unsigned iOS build automation.
+Additional modifications maintained in this fork (2026-11-29):
+dynamic EasyConn video resolution/fps/bitrate negotiation up to 4096x4096,
+Ford Mondeo 27-inch half-screen (2016x756) and auto-match resolution presets,
+VideoToolbox H.264 Baseline AutoLevel transcoding, widescreen physical DPI sizing,
+and EasyConn 0x40010 touchscreen coordinate forwarding to CarPlay HID.
+
+Upstream modifications inherited from DashCast.Haojue include the native iPhone
+instrument projection UI, EasyConn interoperability, QR/network discovery,
+background options, weather queries, shortcuts automation, file-based identity
+loading, diagnostics and unsigned iOS build automation.
 
 License and attribution
 -----------------------

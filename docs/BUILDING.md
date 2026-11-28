@@ -2,7 +2,7 @@
 
 ## GitHub Actions
 
-仓库：<https://github.com/shaoqilan/DashCast.Haojue>
+仓库：<https://github.com/ccb6d/DashCast.Ford>（上游：<https://github.com/shaoqilan/DashCast.Haojue>）
 
 向 `main` 推送代码会运行 **Unsigned iOS IPA**。也可在 Actions 中选择该工作流，点击 **Run workflow**。
 

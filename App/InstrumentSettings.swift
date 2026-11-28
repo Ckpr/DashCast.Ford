@@ -3,9 +3,38 @@ import Foundation
 /// 手动连接、设置和扫码共用的配置；密码单独保存到钥匙串。
 struct InstrumentSettings: Equatable {
     enum Resolution: String, CaseIterable {
+        case autoMatch = "auto"
+        case mondeoHalf = "2016x756"
+        case wide1920 = "1920x720"
+        case wide1600 = "1600x720"
+        case hd = "1280x720"
+        case wide = "1024x600"
+        case wvga = "800x480"
         case haojueInstrument = "800x384"
-        var dimensions: (width: Int, height: Int) { (InstrumentVideoProfile.width, InstrumentVideoProfile.height) }
-        var title: String { "800 × 384" }
+
+        var dimensions: (width: Int, height: Int) {
+            switch self {
+            case .autoMatch, .mondeoHalf: return (2016, 756)
+            case .wide1920: return (1920, 720)
+            case .wide1600: return (1600, 720)
+            case .hd: return (1280, 720)
+            case .wide: return (1024, 600)
+            case .wvga: return (800, 480)
+            case .haojueInstrument: return (InstrumentVideoProfile.width, InstrumentVideoProfile.height)
+            }
+        }
+        var title: String {
+            switch self {
+            case .autoMatch: return "自动匹配车机（默认 2016 × 756）"
+            case .mondeoHalf: return "2016 × 756（蒙迪欧半屏）"
+            case .wide1920: return "1920 × 720（超宽车机）"
+            case .wide1600: return "1600 × 720（宽屏车机）"
+            case .hd: return "1280 × 720"
+            case .wide: return "1024 × 600"
+            case .wvga: return "800 × 480"
+            case .haojueInstrument: return "800 × 384（豪爵仪表）"
+            }
+        }
     }
     var ssid: String
     var password: String
@@ -21,11 +50,31 @@ struct InstrumentSettings: Equatable {
     var discoverInstrument: Bool = false
     var instrumentName: String = ""
     var rightHandDrive: Bool = false
-    var resolution: Resolution = .haojueInstrument
+    var resolution: Resolution = .autoMatch
+    var negotiatedWidth: Int = 0
+    var negotiatedHeight: Int = 0
+    var forwardHeadUnitTouch: Bool = true
     static let weatherCacheOptions = [5, 10, 30, 60]
     var weatherCacheMinutes: Int = 30
     var carPlayPort: UInt16 = 7000
     var passwordIsKnown: Bool
+
+    var resolvedDimensions: (width: Int, height: Int) {
+        if resolution == .autoMatch,
+           (16...4096).contains(negotiatedWidth), (16...4096).contains(negotiatedHeight) {
+            return (negotiatedWidth & ~1, negotiatedHeight & ~1)
+        }
+        return resolution.dimensions
+    }
+    var resolutionSummary: String {
+        if resolution == .autoMatch {
+            if (16...4096).contains(negotiatedWidth), (16...4096).contains(negotiatedHeight) {
+                return "自动（\(negotiatedWidth & ~1) × \(negotiatedHeight & ~1)）"
+            }
+            return "自动（2016 × 756）"
+        }
+        return "\(resolution.dimensions.width) × \(resolution.dimensions.height)"
+    }
 
     static func load() throws -> InstrumentSettings {
         var value = preferences()
@@ -37,10 +86,10 @@ struct InstrumentSettings: Equatable {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: "mediaButtonTest")
         defaults.removeObject(forKey: "instrumentButtonBindings")
-        if defaults.string(forKey: "carPlayResolution") != Resolution.haojueInstrument.rawValue {
-            defaults.set(Resolution.haojueInstrument.rawValue, forKey: "carPlayResolution")
-        }
         let ssid = defaults.string(forKey: "wifiSSID") ?? ""
+        let negotiatedW = defaults.integer(forKey: "negotiatedVideoWidth")
+        let negotiatedH = defaults.integer(forKey: "negotiatedVideoHeight")
+        let validNegotiated = (16...4096).contains(negotiatedW) && (16...4096).contains(negotiatedH)
         return InstrumentSettings(ssid: ssid, password: "", host: defaults.string(forKey: "easyConnHost") ?? "",
             keepBackground: defaults.bool(forKey: "keepLocalConnectionInBackground"),
             liveActivityKeepAlive: defaults.bool(forKey: "liveActivityBLEKeepAlive"),
@@ -53,10 +102,19 @@ struct InstrumentSettings: Equatable {
             discoverInstrument: defaults.bool(forKey: "discoverInstrument"),
             instrumentName: defaults.string(forKey: "instrumentName") ?? "",
             rightHandDrive: defaults.object(forKey: "rightHandDrive") as? Bool ?? false,
-            resolution: Resolution(rawValue: defaults.string(forKey: "carPlayResolution") ?? "") ?? .haojueInstrument,
+            resolution: Resolution(rawValue: defaults.string(forKey: "carPlayResolution") ?? "") ?? .autoMatch,
+            negotiatedWidth: validNegotiated ? (negotiatedW & ~1) : 0,
+            negotiatedHeight: validNegotiated ? (negotiatedH & ~1) : 0,
+            forwardHeadUnitTouch: defaults.object(forKey: "forwardHeadUnitTouch") as? Bool ?? true,
             weatherCacheMinutes: weatherCacheOptions.contains(defaults.integer(forKey: "weatherCacheMinutes")) ? defaults.integer(forKey: "weatherCacheMinutes") : 30,
             carPlayPort: UInt16(exactly: defaults.integer(forKey: "carPlayPort")).flatMap { $0 > 0 ? $0 : nil } ?? 7000,
             passwordIsKnown: false)
+    }
+    static func saveNegotiatedDimensions(width: Int, height: Int) {
+        guard (16...4096).contains(width), (16...4096).contains(height) else { return }
+        let defaults = UserDefaults.standard
+        defaults.set(width & ~1, forKey: "negotiatedVideoWidth")
+        defaults.set(height & ~1, forKey: "negotiatedVideoHeight")
     }
     static var empty: InstrumentSettings {
         InstrumentSettings(ssid: "", password: "", host: "", keepBackground: false, passwordIsKnown: false)
@@ -106,6 +164,7 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.instrumentName, forKey: "instrumentName")
         defaults.set(value.rightHandDrive, forKey: "rightHandDrive")
         defaults.set(value.resolution.rawValue, forKey: "carPlayResolution")
+        defaults.set(value.forwardHeadUnitTouch, forKey: "forwardHeadUnitTouch")
         defaults.set(value.weatherCacheMinutes, forKey: "weatherCacheMinutes")
         defaults.set(Int(value.carPlayPort), forKey: "carPlayPort")
         return value

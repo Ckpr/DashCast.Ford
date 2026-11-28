@@ -4,7 +4,7 @@ import Foundation
 enum InstrumentSettingsSmoke {
     static func run() throws {
         let defaults = UserDefaults.standard
-        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
+        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "negotiatedVideoWidth", "negotiatedVideoHeight", "forwardHeadUnitTouch", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
         let previous = keys.map { ($0, defaults.object(forKey: $0)) }
         defer {
             for (key, value) in previous {
@@ -49,12 +49,16 @@ enum InstrumentSettingsSmoke {
         precondition((try? invalidWeather.validated(requireInstrument: false)) == nil)
         print("PASS: configurable weather cache defaults to 30 minutes, persists valid options and rejects invalid values")
         defaults.removeObject(forKey: "carPlayResolution")
+        defaults.removeObject(forKey: "negotiatedVideoWidth")
+        defaults.removeObject(forKey: "negotiatedVideoHeight")
+        defaults.removeObject(forKey: "forwardHeadUnitTouch")
         defaults.removeObject(forKey: "liveActivityBLEKeepAlive")
         defaults.removeObject(forKey: "silentAudioKeepAlive")
         defaults.removeObject(forKey: "autoConnectInstrument")
         defaults.removeObject(forKey: "autoStartCarPlay")
         defaults.removeObject(forKey: "autoStopCarPlayOnDisconnect")
         precondition(!InstrumentSettings.preferences().autoStopCarPlayOnDisconnect && !InstrumentSettings.empty.autoStopCarPlayOnDisconnect)
+        precondition(InstrumentSettings.preferences().forwardHeadUnitTouch && InstrumentSettings.empty.forwardHeadUnitTouch)
         defaults.removeObject(forKey: "squareCarPlay")
         precondition(!InstrumentSettings.preferences().squareCarPlay)
         precondition(!InstrumentSettings.preferences().autoConnectInstrument && !InstrumentSettings.preferences().autoStartCarPlay)
@@ -65,11 +69,17 @@ enum InstrumentSettingsSmoke {
         precondition(!InstrumentSettings.preferences().silentAudioKeepAlive, "explicit opt-out must survive reload")
         defaults.set(true, forKey: "silentAudioKeepAlive")
         precondition(InstrumentSettings.preferences().silentAudioKeepAlive)
-        precondition(InstrumentSettings.preferences().resolution == .haojueInstrument)
+        precondition(InstrumentSettings.preferences().resolution == .autoMatch)
+        precondition(InstrumentSettings.preferences().resolvedDimensions.width == 2016 && InstrumentSettings.preferences().resolvedDimensions.height == 756)
+        InstrumentSettings.saveNegotiatedDimensions(width: 1920, height: 720)
+        precondition(InstrumentSettings.preferences().resolvedDimensions.width == 1920 && InstrumentSettings.preferences().resolvedDimensions.height == 720)
         defaults.set("1280x720", forKey: "carPlayResolution")
-        precondition(InstrumentSettings.preferences().resolution == .haojueInstrument, "legacy resolution must migrate to fixed cluster geometry")
+        precondition(InstrumentSettings.preferences().resolution == .hd)
+        precondition(InstrumentSettings.preferences().resolvedDimensions.width == 1280 && InstrumentSettings.preferences().resolvedDimensions.height == 720)
         defaults.set("invalid", forKey: "carPlayResolution")
-        precondition(InstrumentSettings.preferences().resolution == .haojueInstrument)
+        precondition(InstrumentSettings.preferences().resolution == .autoMatch)
+        defaults.removeObject(forKey: "negotiatedVideoWidth")
+        defaults.removeObject(forKey: "negotiatedVideoHeight")
         let invitation = try EasyConnInvitation(payload: "http://192.168.70.72/connect?action=wifi&ssid=Test&pwd=&ip=192.168.70.72")
         let carQR = try EasyConnInvitation(payload: "http://www.carbit.com.cn/downsdk/767/768/_sdk?modelid=66660798&action=9&ssid=DIRECT-go-Test&pwd=12345678&name=HJ-Sync-Test")
         var previousNetwork = InstrumentSettings.empty.applying(invitation)
@@ -190,6 +200,15 @@ enum InstrumentSettingsSmoke {
         precondition(InstrumentSettings.Resolution(rawValue: "800x384") == .haojueInstrument)
         precondition(InstrumentSettings.Resolution.haojueInstrument.dimensions.width == 800)
         precondition(InstrumentSettings.Resolution.haojueInstrument.dimensions.height == 384)
+        precondition(InstrumentSettings.Resolution(rawValue: "2016x756") == .mondeoHalf)
+        precondition(InstrumentSettings.Resolution.mondeoHalf.dimensions.width == 2016 && InstrumentSettings.Resolution.mondeoHalf.dimensions.height == 756)
+        for forwardTouch in [false, true] {
+            var value = InstrumentSettings.empty
+            value.forwardHeadUnitTouch = forwardTouch
+            _ = try value.save()
+            precondition(InstrumentSettings.preferences().forwardHeadUnitTouch == forwardTouch)
+            precondition(value.applying(invitation).forwardHeadUnitTouch == forwardTouch)
+        }
         for resolution in InstrumentSettings.Resolution.allCases {
             var settings = InstrumentSettings.empty
             settings.resolution = resolution
@@ -221,6 +240,11 @@ enum InstrumentSettingsSmoke {
             precondition(display["features"] as? Int == 10)
             precondition(display["widthPixels"] as? Int == config.width)
             precondition(display["heightPixels"] as? Int == config.height)
+            if resolution == .haojueInstrument {
+                precondition(display["widthPhysical"] as? Int == 180)
+            } else if resolution == .mondeoHalf {
+                precondition((display["widthPhysical"] as? Int ?? 0) >= 300)
+            }
             let area = (display["viewAreas"] as! [[String: Any]])[0]
             precondition(area["widthPixels"] as? Int == config.width && area["heightPixels"] as? Int == config.height)
         }

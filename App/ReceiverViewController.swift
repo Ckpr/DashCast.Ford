@@ -27,7 +27,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var inlineConstraints: [NSLayoutConstraint] = []
     private let placeholderQueue = DispatchQueue(label: "TDSCarKit.placeholder", qos: .userInitiated)
     private var placeholderFrame: CMSampleBuffer?
-    private var placeholderResolution: InstrumentSettings.Resolution?
+    private var placeholderSize: (width: Int, height: Int)?
     private var instrumentRequest = UUID()
     private var wifiWaiter: InstrumentWiFiWaiter?
     private var waitingForWiFi = false
@@ -135,6 +135,21 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         pictureInPicture.onPlaybackChanged = { [weak self] playing in if playing { self?.video.resumeRendering() } else { self?.video.suspendRendering() } }
         pictureInPicture.attach(to: video.sampleBufferLayer)
         easyConn.onNeedsKeyframe = { [weak self] in self?.receiver.requestKeyframe() }
+        easyConn.onTouch = { [weak self] x, y, down in
+            guard let self, self.running, self.settings.forwardHeadUnitTouch else { return }
+            self.receiver.touch(x: x, y: y, down: down)
+        }
+        easyConn.onNegotiatedCapture = { [weak self] capture in
+            guard let self else { return }
+            let width = max(16, min(4096, capture.width & ~1))
+            let height = max(16, min(4096, capture.height & ~1))
+            if self.settings.negotiatedWidth != width || self.settings.negotiatedHeight != height {
+                self.settings.negotiatedWidth = width
+                self.settings.negotiatedHeight = height
+                InstrumentSettings.saveNegotiatedDimensions(width: width, height: height)
+                self.log("已记录车机协商分辨率：\(width)×\(height)（自动匹配模式下将用于 CarPlay 渲染）。")
+            }
+        }
         weatherService.onLog = { [weak self] in self?.log($0) }
         easyConn.onWeatherRequest = { [weak self] completion in
             guard let self else { completion(.failure(EasyConnWire.Failure.invalid("天气服务已释放"))); return }
@@ -232,13 +247,14 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         config.port = value.carPlayPort
         config.rightHandDrive = value.rightHandDrive
         config.squareCarPlay = value.squareCarPlay
-        config.width = value.resolution.dimensions.width
-        config.height = value.resolution.dimensions.height
+        let targetSize = value.resolvedDimensions
+        config.width = targetSize.width
+        config.height = targetSize.height
         try config.validate()
         logAudioRoute("CarPlay 启动")
         log("CarPlay 与仪表共用设置中的网络配置，信道=\(network.channel)；手机需连接该 Wi-Fi，不自动读取或覆盖当前 SSID。")
         log("CarPlay 配置的控制端口：\(config.port)；实际监听端口以监听就绪日志为准。")
-        log("请求 CarPlay 分辨率：\(value.resolution.title)；实际视频尺寸以收到的码流为准。")
+        log("请求 CarPlay 分辨率：\(value.resolutionSummary)（\(targetSize.width)×\(targetSize.height)）；实际视频尺寸以收到的码流为准。")
         running = true; carPlayControlConnected = false; musicPlayback = nil
         easyConn.resetVideo()
         log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
@@ -275,13 +291,14 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             let value = try value.validated(requireInstrument: true)
             instrumentState = .connecting; refreshButtons()
             let request = instrumentRequest
-            if running { easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: value.resolution.dimensions.width, sourceHeight: value.resolution.dimensions.height); return }
+            let targetSize = value.resolvedDimensions
+            if running { easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: targetSize.width, sourceHeight: targetSize.height); return }
             preparePlaceholder { [weak self] result in
                 guard let self, self.instrumentRequest == request else { return }
                 switch result {
                 case .success(let frame):
                     if !self.running { self.easyConn.enqueuePlaceholder(frame) }
-                    self.easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: value.resolution.dimensions.width, sourceHeight: value.resolution.dimensions.height)
+                    self.easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: targetSize.width, sourceHeight: targetSize.height)
                 case .failure(let error):
                     self.log("未开启占位画面准备失败：\(error.localizedDescription)")
                     self.instrumentAttemptFailed()
@@ -292,16 +309,18 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     @objc private func openSettings() { presentForm(.settings) }
     /// 缓存单张压缩关键帧；绘图在主线程完成，H.264 编码不阻塞界面。
     private func preparePlaceholder(completion: @escaping (Result<CMSampleBuffer, Error>) -> Void) {
-        let resolution = settings.resolution
-        if placeholderResolution == resolution, let placeholderFrame { completion(.success(placeholderFrame)); return }
-        guard let image = CarPlayPlaceholderView.image(width: resolution.dimensions.width, height: resolution.dimensions.height) else {
+        let size = settings.resolvedDimensions
+        if let cached = placeholderSize, cached.width == size.width, cached.height == size.height, let placeholderFrame {
+            completion(.success(placeholderFrame)); return
+        }
+        guard let image = CarPlayPlaceholderView.image(width: size.width, height: size.height) else {
             completion(.failure(ConfigurationError("无法绘制占位画面"))); return
         }
         placeholderQueue.async { [weak self] in
             let result = Result { try PlaceholderVideoFrame.encode(image) }
             DispatchQueue.main.async {
                 guard let self else { return }
-                if case .success(let frame) = result { self.placeholderFrame = frame; self.placeholderResolution = resolution }
+                if case .success(let frame) = result { self.placeholderFrame = frame; self.placeholderSize = size }
                 completion(result)
             }
         }

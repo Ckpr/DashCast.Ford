@@ -11,8 +11,10 @@ enum EasyConnSmoke {
     static var timer: DispatchSourceTimer?
     static let sender = EasyConnSender()
     static func main() throws {
-        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--decode" {
-            try decodeTransportedFrame(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])), expectedWidth: InstrumentVideoProfile.width, expectedHeight: InstrumentVideoProfile.height, checkCenter: true)
+        if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--decode" {
+            let expectedWidth = CommandLine.arguments.count >= 5 ? (Int(CommandLine.arguments[3]) ?? InstrumentVideoProfile.width) : InstrumentVideoProfile.width
+            let expectedHeight = CommandLine.arguments.count >= 5 ? (Int(CommandLine.arguments[4]) ?? InstrumentVideoProfile.height) : InstrumentVideoProfile.height
+            try decodeTransportedFrame(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])), expectedWidth: expectedWidth, expectedHeight: expectedHeight, checkCenter: true)
             return
         }
         try checkDiagnostics()
@@ -52,6 +54,11 @@ enum EasyConnSmoke {
         hd.append(EasyConnWire.little(4_000_000) + Data(count: 8))
         let hdCapture = try EasyConnWire.Capture(hd)
         precondition(hdCapture.width == 1280 && hdCapture.height == 720 && hdCapture.framesPerSecond == 30 && hdCapture.bitrate == 4_000_000)
+        var mondeoFull = hd; mondeoFull.replaceSubrange(0..<4, with: EasyConnWire.little(4032, count: 2) + EasyConnWire.little(756, count: 2))
+        let fullCapture = try EasyConnWire.Capture(mondeoFull)
+        precondition(fullCapture.width == 4032 && fullCapture.height == 756)
+        var tooWide = hd; tooWide.replaceSubrange(0..<4, with: EasyConnWire.little(4097, count: 2) + EasyConnWire.little(756, count: 2))
+        rejects { _ = try EasyConnWire.Capture(tooWide) }
         var badFPS = hd; badFPS.replaceSubrange(4..<8, with: EasyConnWire.little(61))
         rejects { _ = try EasyConnWire.Capture(badFPS) }
         var badBitrate = hd; badBitrate.replaceSubrange(20..<24, with: EasyConnWire.little(UInt32.max))
@@ -118,8 +125,16 @@ enum EasyConnSmoke {
         precondition(outputs.count * 8 <= Int(Double(InstrumentVideoProfile.bitrate) * (elapsed + 1)))
         precondition(outputs.count > 5 && outputs[4] & 31 == 7 && outputs[5] == 66, "Output must be H264 Baseline")
         try decodeTransportedFrame(outputs, expectedWidth: 800, expectedHeight: 384, checkCenter: true)
+        transcode.configure(InstrumentVideoProfile.Target(width: 2016, height: 756, maximumFPS: 30, bitrate: 8_000_000))
+        if let wideOutput = try transcode.process(sample, keyframe: true, forceOutput: true) {
+            let wideBytes = try EasyConnSender.annexB(wideOutput.sample, keyframe: wideOutput.keyframe)
+            precondition(wideBytes.count > 5 && wideBytes[4] & 31 == 7 && wideBytes[5] == 66, "Mondeo half-screen output must remain H264 Baseline")
+            try decodeTransportedFrame(wideBytes, expectedWidth: 2016, expectedHeight: 756, checkCenter: true)
+        } else {
+            fatalError("Expected 2016x756 transcoded frame")
+        }
         transcode.reset()
-        print("PASS: real decode/resize/Baseline encode to 800x384, output frame limit and encoded rate budget")
+        print("PASS: real decode/resize/Baseline encode to 800x384 and 2016x756, output frame limit and encoded rate budget")
         print("PASS: VideoToolbox compressed H264 sample converted to Annex B with SPS/PPS")
         let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 64 * 4,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -129,7 +144,7 @@ enum EasyConnSmoke {
         let placeholderBytes = try EasyConnSender.annexB(placeholder, keyframe: true)
         precondition(placeholderBytes != annex)
         try decodeTransportedFrame(placeholderBytes)
-        for (width, height) in [(800,384)] {
+        for (width, height) in [(800,384), (2016,756)] {
             let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             context.setFillColor(CGColor(gray: 0.9, alpha: 1))
@@ -215,6 +230,19 @@ enum EasyConnSmoke {
         print("PASS: button capability privacy, BLE HID status validation and extended event boundary diagnostics")
         let event = EasyConnWire.observeBusiness(.init(command: 0x40010, body: Data(count: 10)))
         precondition(event.reply == nil && event.message.contains("keyCode=0"))
+        let downBody = EasyConnWire.little(0, count: 2) + EasyConnWire.little(1008, count: 2) + EasyConnWire.little(378, count: 2) + EasyConnWire.little(0, count: 2) + EasyConnWire.little(0, count: 2)
+        let parsedDown = EasyConnWire.touchEvent(from: .init(command: 0x40010, body: downBody))
+        precondition(parsedDown == EasyConnWire.TouchEvent(phase: .down, x: 1008, y: 378, slot: 0))
+        let upBody = EasyConnWire.little(1, count: 2) + EasyConnWire.little(1008, count: 2) + EasyConnWire.little(378, count: 2) + EasyConnWire.little(0, count: 2) + EasyConnWire.little(0, count: 2)
+        precondition(EasyConnWire.touchEvent(from: .init(command: 0x40010, body: upBody))?.isDown == false)
+        let keyBody = EasyConnWire.little(0, count: 2) + EasyConnWire.little(0, count: 2) + EasyConnWire.little(0, count: 2) + EasyConnWire.little(0, count: 2) + EasyConnWire.little(4, count: 2)
+        precondition(EasyConnWire.touchEvent(from: .init(command: 0x40010, body: keyBody)) == nil)
+        let oneToOne = EasyConnWire.mapTouch(x: 1008, y: 378, captureWidth: 2016, captureHeight: 756, sourceWidth: 2016, sourceHeight: 756)
+        precondition(oneToOne?.x == 1008 && oneToOne?.y == 378)
+        let centered = EasyConnWire.mapTouch(x: 2016, y: 378, captureWidth: 4032, captureHeight: 756, sourceWidth: 2016, sourceHeight: 756)
+        precondition(centered?.x == 1008 && centered?.y == 378)
+        let leftEdge = EasyConnWire.mapTouch(x: 1008, y: 0, captureWidth: 4032, captureHeight: 756, sourceWidth: 2016, sourceHeight: 756)
+        precondition(leftEdge?.x == 0 && leftEdge?.y == 0)
         for command: UInt32 in [0x10351, 0x80000010, 0x60000020] {
             precondition(EasyConnWire.observeBusiness(.init(command: command, body: Data())).reply == nil)
         }
