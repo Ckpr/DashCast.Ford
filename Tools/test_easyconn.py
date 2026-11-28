@@ -168,8 +168,13 @@ try:
                 with (root / 'received.h264').open('ab') as output:
                     output.write(frame)
             time.sleep(.1)
+        idle_ready = root / 'command.idle-ready'
+        idle_ready.unlink(missing_ok=True)
         (root / 'command').write_text('idle')
-        time.sleep(.5)
+        transition_deadline = time.monotonic() + 15
+        while not idle_ready.exists():
+            assert time.monotonic() < transition_deadline, 'Timed out waiting for completed placeholder transition'
+            time.sleep(.02)
         data.sendall(struct.pack('<HHI', 114, 0, 0))
         idle = exact(data, struct.unpack('<I', exact(data, 4))[0])
         assert idle, 'Stopping the source must supply a newly encoded placeholder'

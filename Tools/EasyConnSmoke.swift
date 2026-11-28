@@ -169,7 +169,12 @@ enum EasyConnSmoke {
                 try? FileManager.default.removeItem(atPath: commandPath)
                 if command == "restart" { produceFrames = false; sender.start(host: CommandLine.arguments[1]) }
                 if command == "stop" { sender.stop() }
-                if command == "idle" { produceFrames = false; sender.enqueuePlaceholder(placeholder) }
+                if command == "idle" {
+                    produceFrames = false; sender.enqueuePlaceholder(placeholder)
+                    // snapshot 在发送队列同步取值，确保前序视频与占位编码完成后才确认切换。
+                    _ = sender.snapshot()
+                    try? "ready".write(toFile: commandPath + ".idle-ready", atomically: true, encoding: .utf8)
+                }
                 if command == "animate" { produceFrames = true }
             }
             if produceFrames { sender.enqueue(sample, keyframe: true) }
