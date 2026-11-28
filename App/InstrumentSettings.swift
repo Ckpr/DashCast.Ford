@@ -62,12 +62,16 @@ struct InstrumentSettings: Equatable {
     var canConnect: Bool {
         passwordIsKnown && (try? validated(requireInstrument: true)) != nil
     }
+    /// CarPlay 启动与仪表连接共用这一套网络字段；不读取或猜测手机当前 SSID。
+    func sharedWiFiConfiguration() throws -> AccessoryMessages.WiFi {
+        return try AccessoryMessages.WiFi(ssid: ssid, password: password, channel: wifiChannel)
+    }
     func validated(requireInstrument: Bool) throws -> InstrumentSettings {
         var value = self
         value.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         if !value.host.isEmpty { value.host = try EasyConnInvitation.ipv4(value.host) }
         if !ssid.isEmpty {
-            _ = try AccessoryMessages.WiFi(ssid: ssid, password: password, channel: wifiChannel)
+            _ = try sharedWiFiConfiguration()
         } else if !password.isEmpty || requireInstrument {
             throw ConfigurationError("请输入 Wi-Fi 名称。")
         }
@@ -107,6 +111,7 @@ struct InstrumentSettings: Equatable {
     func applying(_ invitation: EasyConnInvitation) -> InstrumentSettings {
         var value = self
         value.ssid = invitation.ssid; value.password = invitation.password
+        if let channel = invitation.wifiChannel { value.wifiChannel = channel }
         value.host = invitation.host; value.passwordIsKnown = true
         value.discoverInstrument = invitation.host.isEmpty; value.instrumentName = invitation.name
         return value

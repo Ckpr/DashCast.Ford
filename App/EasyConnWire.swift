@@ -237,6 +237,7 @@ struct EasyConnInvitation {
     let ssid: String
     let password: String
     let name: String
+    let wifiChannel: UInt8?
     static func ipv4(_ value: String) throws -> String {
         let parts = value.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy({ $0.isASCII && $0.isNumber }) && UInt8($0) != nil }),
@@ -281,6 +282,16 @@ struct EasyConnInvitation {
         if legacy && !host.isEmpty {
             guard try Self.ipv4(components.host ?? "") == host else { throw EasyConnWire.Failure.invalid("二维码主机与 ip 参数不一致") }
         }
+        guard fields["channel"] == nil || fields["wifiChannel"] == nil else {
+            throw EasyConnWire.Failure.invalid("二维码重复指定 Wi-Fi 信道")
+        }
+        if let rawChannel = fields["channel"] ?? fields["wifiChannel"] {
+            guard !rawChannel.isEmpty, rawChannel.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let channel = UInt8(rawChannel), (1...196).contains(channel) else {
+                throw EasyConnWire.Failure.invalid("二维码 Wi-Fi 信道必须在 1～196 之间")
+            }
+            wifiChannel = channel
+        } else { wifiChannel = nil }
         name = fields["name"] ?? ""
         ssid = network; password = secret
     }

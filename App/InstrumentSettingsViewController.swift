@@ -4,6 +4,21 @@ import AVFoundation
 /// 与 iPhone 设置一致的系统分组表单；连接页和设置页写入同一份配置。
 final class InstrumentSettingsViewController: UITableViewController, UITextFieldDelegate {
     enum Purpose { case settings, connect }
+    private enum Section: Int, CaseIterable {
+        case network, instrument, automatic, carPlay, background, learning, weather, about
+        var title: String {
+            switch self {
+            case .network: return "网络设置"
+            case .instrument: return "仪表连接"
+            case .automatic: return "自动连接"
+            case .carPlay: return "CarPlay"
+            case .background: return "后台保活"
+            case .learning: return "按键学习"
+            case .weather: return "天气"
+            case .about: return "关于"
+            }
+        }
+    }
     private let purpose: Purpose
     private var draft: InstrumentSettings
     private let ssid = UITextField()
@@ -71,7 +86,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 52
         routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self, self.purpose == .settings else { return }
-            self.tableView.reloadRows(at: [IndexPath(row: 1, section: 2)], with: .none)
+            self.tableView.reloadRows(at: [IndexPath(row: 1, section: Section.carPlay.rawValue)], with: .none)
         }
     }
     deinit {
@@ -91,37 +106,41 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         finishLearning()
         InstrumentButtonLearning.shared.resumeActions(owner: learningScope)
     }
-    // 设置页顺序：仪表连接、自动连接、CarPlay、后台保活、按键学习、天气、关于。
-    override func numberOfSections(in tableView: UITableView) -> Int { purpose == .settings ? 7 : 2 }
+    // 两个入口共用网络分组；连接页另外显示仪表 IP 和连接操作。
+    override func numberOfSections(in tableView: UITableView) -> Int { purpose == .settings ? Section.allCases.count : 3 }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if section == 0 { return 4 }
-        guard purpose == .settings else { return 1 }
-        switch section {
-        case 1: return 2
-        case 2: return 6
-        case 3: return 3
-        case 4: return InstrumentButtonAction.allCases.count
-        case 5: return 2
-        default: return 1
+        if section == Section.network.rawValue { return 3 }
+        if section == Section.instrument.rawValue { return 1 }
+        guard purpose == .settings, let group = Section(rawValue: section) else { return 1 }
+        switch group {
+        case .network: return 3
+        case .instrument: return 1
+        case .automatic: return 2
+        case .carPlay: return 6
+        case .background: return 3
+        case .learning: return InstrumentButtonAction.allCases.count
+        case .weather: return 2
+        case .about: return 1
         }
     }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        if section == 0 { return "仪表连接" }
-        guard purpose == .settings else { return nil }
-        return ["仪表连接", "自动连接", "CarPlay", "后台保活", "按键学习", "天气", "关于"][section]
+        if purpose == .connect && section == 2 { return nil }
+        return Section(rawValue: section)?.title
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? { nil }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let detail = purpose == .settings && ((indexPath.section == 2 && [0,1,3].contains(indexPath.row)) || indexPath.section == 4 || indexPath.section == 5 || indexPath.section == 6)
+        let section = Section(rawValue: indexPath.section)
+        let detail = purpose == .settings && ((section == .carPlay && [0,1,3].contains(indexPath.row)) || section == .learning || section == .weather || section == .about)
         let cell = UITableViewCell(style: detail ? .value1 : .default, reuseIdentifier: nil)
         cell.selectionStyle = .none
-        if indexPath.section == 0 {
-            let field = [ssid, password, host, channel][indexPath.row]
+        if section == .network || section == .instrument {
+            let fields = section == .network ? [ssid, password, channel] : [host]
+            let titles = section == .network ? ["Wi-Fi 名称", "密码", "Wi-Fi 信道"] : ["仪表 IP 地址"]
             let title = UILabel(); title.font = .preferredFont(forTextStyle: .body)
-            title.text = ["Wi-Fi 名称", "密码", "仪表 IP 地址", "Wi-Fi 信道"][indexPath.row]
+            title.text = titles[indexPath.row]
             title.setContentHuggingPriority(.required, for: .horizontal)
             title.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let row = UIStackView(arrangedSubviews: [title, field]); row.spacing = 16; row.translatesAutoresizingMaskIntoConstraints = false
+            let row = UIStackView(arrangedSubviews: [title, fields[indexPath.row]]); row.spacing = 16; row.translatesAutoresizingMaskIntoConstraints = false
             cell.contentView.addSubview(row)
             NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.leadingAnchor),
                 row.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
@@ -130,33 +149,29 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         } else if purpose == .connect {
             cell.textLabel?.text = "连接仪表"; cell.textLabel?.textColor = .systemBlue
             cell.textLabel?.textAlignment = .center; cell.selectionStyle = .default
-        } else if indexPath.section == 1 {
+        } else if section == .automatic {
             cell.textLabel?.text = ["打开 App 自动连接仪表", "连接仪表后自动开启 CarPlay"][indexPath.row]
-            cell.textLabel?.numberOfLines = 0
-            cell.accessoryView = [autoConnect, autoStart][indexPath.row]
-        } else if indexPath.section == 2 {
+            cell.textLabel?.numberOfLines = 0; cell.accessoryView = [autoConnect, autoStart][indexPath.row]
+        } else if section == .carPlay {
             switch indexPath.row {
             case 0: cell.textLabel?.text = "声音输出"; cell.detailTextLabel?.text = "本机输出（iPhone）"
             case 1:
                 cell.textLabel?.text = "当前实际输出"; cell.detailTextLabel?.text = currentAudioOutput()
                 cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
             case 2: cell.textLabel?.text = "左右舵"; cell.accessoryView = drivingSide
-            case 3:
-                cell.textLabel?.text = "CarPlay 分辨率"; cell.detailTextLabel?.text = draft.resolution.title
-                cell.selectionStyle = .none
+            case 3: cell.textLabel?.text = "CarPlay 分辨率"; cell.detailTextLabel?.text = draft.resolution.title
             case 4: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
             default: cell.textLabel?.text = "CarPlay 控制端口"; cell.accessoryView = carPlayPort
             }
-        } else if indexPath.section == 3 {
+        } else if section == .background {
             cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活"][indexPath.row]
             cell.accessoryView = [background, liveActivity, silentAudio][indexPath.row]
-        } else if indexPath.section == 4 {
+        } else if section == .learning {
             let action = InstrumentButtonAction.allCases[indexPath.row]
-            cell.textLabel?.text = action.title
-            cell.detailTextLabel?.text = draft.buttonBindings.event(for: action)?.title ?? "未学习"
+            cell.textLabel?.text = action.title; cell.detailTextLabel?.text = draft.buttonBindings.event(for: action)?.title ?? "未学习"
             cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
             cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
-        } else if indexPath.section == 5 {
+        } else if section == .weather {
             if indexPath.row == 0 {
                 cell.textLabel?.text = "天气缓存时间"; cell.detailTextLabel?.text = "\(draft.weatherCacheMinutes) 分钟"
             } else {
@@ -173,9 +188,9 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if purpose == .connect { if indexPath.section == 1 { save() }; return }
-        if indexPath.section == 4 { beginLearning(InstrumentButtonAction.allCases[indexPath.row]) }
-        if indexPath.section == 5 {
+        if purpose == .connect { if indexPath.section == 2 { save() }; return }
+        if indexPath.section == Section.learning.rawValue { beginLearning(InstrumentButtonAction.allCases[indexPath.row]) }
+        if indexPath.section == Section.weather.rawValue {
             if indexPath.row == 0 { chooseWeatherCache() }
             else if let url = URL(string: "https://open-meteo.com/") { UIApplication.shared.open(url) }
         }
@@ -185,12 +200,12 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         for minutes in InstrumentSettings.weatherCacheOptions {
             alert.addAction(UIAlertAction(title: "\(minutes) 分钟", style: .default) { [weak self] _ in
                 self?.draft.weatherCacheMinutes = minutes
-                self?.tableView.reloadSections(IndexSet(integer: 5), with: .none)
+                self?.tableView.reloadSections(IndexSet(integer: Section.weather.rawValue), with: .none)
             })
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let popover = alert.popoverPresentationController {
-            popover.sourceView = tableView.cellForRow(at: IndexPath(row: 0, section: 5)) ?? view
+            popover.sourceView = tableView.cellForRow(at: IndexPath(row: 0, section: Section.weather.rawValue)) ?? view
             popover.sourceRect = popover.sourceView?.bounds ?? .zero
         }
         present(alert, animated: true)
@@ -205,7 +220,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         if draft.buttonBindings.event(for: action) != nil {
             alert.addAction(UIAlertAction(title: "清除绑定", style: .destructive) { [weak self] _ in
                 self?.draft.buttonBindings.clear(action); self?.finishLearning()
-                self?.tableView.reloadSections(IndexSet(integer: 4), with: .none)
+                self?.tableView.reloadSections(IndexSet(integer: Section.learning.rawValue), with: .none)
             })
         }
         learningAlert = alert
@@ -222,7 +237,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
                 return
             }
             RuntimeDiagnostics.shared.record("按键学习草稿：code=\(event.code) type=\(event.type) → \(action.title)；通话绑定可共用，等待用户保存。")
-            self.finishLearning(); self.tableView.reloadSections(IndexSet(integer: 4), with: .none)
+            self.finishLearning(); self.tableView.reloadSections(IndexSet(integer: Section.learning.rawValue), with: .none)
         }
         present(alert, animated: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
@@ -258,7 +273,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         if textField === ssid { password.becomeFirstResponder() }
-        else if textField === password { host.becomeFirstResponder() }
+        else if textField === password { channel.becomeFirstResponder() }
         else { textField.resignFirstResponder() }
         return true
     }

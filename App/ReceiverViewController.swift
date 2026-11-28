@@ -252,8 +252,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         let value = settings
         guard !value.ssid.isEmpty, value.passwordIsKnown else { throw ConfigurationError("请先在设置中保存 Wi-Fi 名称和密码。") }
         guard let address = ReceiverConfiguration.personalHotspotAddress() ?? ReceiverConfiguration.localIPv4Addresses().first else { throw ConfigurationError("请先让手机接入 Wi-Fi。") }
-        let channel = value.wifiChannel
-        var config = ReceiverConfiguration(address: address, ssid: value.ssid, password: value.password, wifiChannel: channel,
+        let network = try value.sharedWiFiConfiguration()
+        var config = ReceiverConfiguration(address: address, ssid: network.ssid, password: network.password, wifiChannel: network.channel,
             audioEnabled: false, deviceID: ReceiverConfiguration.persistentDeviceID())
         config.port = value.carPlayPort
         config.rightHandDrive = value.rightHandDrive
@@ -262,6 +262,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         config.height = value.resolution.dimensions.height
         try config.validate()
         logAudioRoute("CarPlay 启动")
+        log("CarPlay 与仪表共用设置中的网络配置，信道=\(network.channel)；手机需连接该 Wi-Fi，不自动读取或覆盖当前 SSID。")
         log("CarPlay 配置的控制端口：\(config.port)；实际监听端口以监听就绪日志为准。")
         log("请求 CarPlay 分辨率：\(value.resolution.title)；实际视频尺寸以收到的码流为准。")
         running = true; carPlayControlConnected = false; musicPlayback = nil
@@ -381,6 +382,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             do {
                 let invitation = try EasyConnInvitation(payload: payload)
                 let value = try self.settings.applying(invitation).save(requireInstrument: true)
+                self.log(invitation.wifiChannel == nil ? "扫码已覆盖共用网络的 Wi-Fi 名称和密码；二维码未含信道，保留当前信道 \(value.wifiChannel)。" : "扫码已覆盖共用网络的 Wi-Fi 名称、密码和信道；未记录密码。")
                 self.applySettings(value); self.joinAndConnect(value)
             } catch { self.log("扫码配置失败：\(error.localizedDescription)") }
         }

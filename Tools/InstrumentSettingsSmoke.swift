@@ -93,6 +93,31 @@ enum InstrumentSettingsSmoke {
         var invalidChannel = InstrumentSettings.empty; invalidChannel.wifiChannel = 0
         precondition((try? invalidChannel.validated(requireInstrument: false)) == nil)
         print("PASS: Wi-Fi channel defaults, validation, persistence and QR preservation")
+        // 同一网络配置供 CarPlay 和仪表校验，扫码整体覆盖网络值且保留其它偏好。
+        var shared = InstrumentSettings.empty
+        shared.ssid = "Home-Test"; shared.password = "home-test-pass"; shared.wifiChannel = 149; shared.carPlayPort = 7002
+        let network = try shared.sharedWiFiConfiguration()
+        precondition(network.ssid == shared.ssid && network.password == shared.password && network.channel == shared.wifiChannel)
+        let start = try AccessoryMessages.startSession(address: "192.168.75.26", port: shared.carPlayPort, deviceID: "02:00:00:00:00:01", wifi: network)
+        let wireless = try IAP2Parameter.parse(start.parameters.first { $0.id == 1 }!.value)
+        precondition(wireless.first { $0.id == 0 }?.value == Data("Home-Test\0".utf8))
+        precondition(wireless.first { $0.id == 1 }?.value == Data("home-test-pass\0".utf8))
+        precondition(wireless.first { $0.id == 2 }?.value == Data([149]))
+        let qrBase = "http://192.168.70.72/connect?action=wifi&ssid=Cluster-Test&pwd=cluster-pass&ip=192.168.70.72"
+        for (parameter, channel) in [("channel=6", UInt8(6)), ("wifiChannel=36", UInt8(36))] {
+            let scanned = try shared.applying(EasyConnInvitation(payload: qrBase + "&" + parameter)).validated(requireInstrument: true)
+            let sharedNetwork = try scanned.sharedWiFiConfiguration()
+            precondition(scanned.ssid == "Cluster-Test" && scanned.password == "cluster-pass" && scanned.wifiChannel == channel)
+            precondition(sharedNetwork.ssid == scanned.ssid && sharedNetwork.password == scanned.password && sharedNetwork.channel == channel)
+            precondition(scanned.carPlayPort == 7002)
+        }
+        let withoutChannel = try shared.applying(EasyConnInvitation(payload: qrBase))
+        precondition(withoutChannel.wifiChannel == 149)
+        for invalid in ["channel=0", "channel=197", "channel=", "channel=1.5", "channel=6&wifiChannel=36"] {
+            precondition((try? EasyConnInvitation(payload: qrBase + "&" + invalid)) == nil)
+        }
+        print("PASS: shared Wi-Fi feeds CarPlay session fields; QR overwrites network and optional channel without resetting CarPlay port")
+
         for square in [false, true] {
             var value = InstrumentSettings.empty; value.squareCarPlay = square; _ = try value.save()
             precondition(InstrumentSettings.preferences().squareCarPlay == square)
