@@ -17,7 +17,8 @@ enum InstrumentSettingsSmoke {
         var mediaTest = InstrumentSettings.empty; mediaTest.mediaButtonTest = true
         _ = try mediaTest.save()
         precondition(InstrumentSettings.preferences().mediaButtonTest)
-        precondition(mediaTest.applying(try EasyConnInvitation(payload: "http://192.168.1.1/?ssid=Test&pwd=&ip=192.168.1.1")).mediaButtonTest)
+        let testInvitation = try EasyConnInvitation(payload: "http://192.168.1.1/?ssid=Test&pwd=&ip=192.168.1.1")
+        precondition(mediaTest.applying(testInvitation).mediaButtonTest)
         mediaTest.mediaButtonTest = false; _ = try mediaTest.save()
         precondition(!InstrumentSettings.preferences().mediaButtonTest)
         print("PASS: media button experiment defaults off, persists opt-in/out and survives QR updates")
