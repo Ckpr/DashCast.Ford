@@ -10,6 +10,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let password = UITextField()
     private let host = UITextField()
     private let channel = UITextField()
+    private let carPlayPort = UITextField()
     private let background = UISwitch()
     private let liveActivity = UISwitch()
     private let silentAudio = UISwitch()
@@ -47,6 +48,12 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         }
         password.isSecureTextEntry = true; host.keyboardType = .decimalPad; channel.keyboardType = .numberPad
         channel.placeholder = "36"
+        carPlayPort.text = String(draft.carPlayPort); carPlayPort.placeholder = "7000"
+        carPlayPort.keyboardType = .numberPad; carPlayPort.textAlignment = .right
+        carPlayPort.font = .preferredFont(forTextStyle: .body)
+        carPlayPort.accessibilityLabel = "CarPlay 控制端口"
+        carPlayPort.frame = CGRect(x: 0, y: 0, width: 110, height: 32)
+
         ssid.returnKeyType = .next; password.returnKeyType = .next
         ssid.addTarget(self, action: #selector(networkEditingEnded), for: .editingDidEnd)
         password.addTarget(self, action: #selector(passwordEdited), for: .editingChanged)
@@ -91,7 +98,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         guard purpose == .settings else { return 1 }
         switch section {
         case 1: return 2
-        case 2: return 5
+        case 2: return 6
         case 3: return 3
         case 4: return InstrumentButtonAction.allCases.count
         case 5: return 2
@@ -137,7 +144,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             case 3:
                 cell.textLabel?.text = "CarPlay 分辨率"; cell.detailTextLabel?.text = draft.resolution.title
                 cell.selectionStyle = .none
-            default: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
+            case 4: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
+            default: cell.textLabel?.text = "CarPlay 控制端口"; cell.accessoryView = carPlayPort
             }
         } else if indexPath.section == 3 {
             cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活"][indexPath.row]
@@ -269,6 +277,10 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             throw ConfigurationError("Wi-Fi 信道必须是 1～196 的整数。")
         }
         value.wifiChannel = UInt8(number)
+        guard let portNumber = UInt16((carPlayPort.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)), portNumber > 0 else {
+            throw ConfigurationError("CarPlay 控制端口必须是 1～65535 的整数。")
+        }
+        value.carPlayPort = portNumber
         value.keepBackground = background.isOn; value.passwordIsKnown = true
         value.liveActivityKeepAlive = liveActivity.isOn; value.silentAudioKeepAlive = silentAudio.isOn
         value.autoConnectInstrument = autoConnect.isOn; value.autoStartCarPlay = autoStart.isOn

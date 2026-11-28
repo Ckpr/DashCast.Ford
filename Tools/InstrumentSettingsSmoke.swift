@@ -4,7 +4,7 @@ import Foundation
 enum InstrumentSettingsSmoke {
     static func run() throws {
         let defaults = UserDefaults.standard
-        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "autoConnectInstrument", "autoStartCarPlay", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes"]
+        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "autoConnectInstrument", "autoStartCarPlay", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort"]
         let previous = keys.map { ($0, defaults.object(forKey: $0)) }
         defer {
             for (key, value) in previous {
@@ -12,6 +12,21 @@ enum InstrumentSettingsSmoke {
                 else { defaults.removeObject(forKey: key) }
             }
         }
+        defaults.removeObject(forKey: "carPlayPort")
+        precondition(InstrumentSettings.preferences().carPlayPort == 7000)
+        precondition(InstrumentSettings.empty.carPlayPort == 7000)
+        for invalid in [-1, 0, 65536, 999999] {
+            defaults.set(invalid, forKey: "carPlayPort")
+            precondition(InstrumentSettings.preferences().carPlayPort == 7000)
+        }
+        for port in [UInt16(1), 7000, 7002, 65535] {
+            var value = InstrumentSettings.empty; value.carPlayPort = port
+            _ = try value.save()
+            precondition(InstrumentSettings.preferences().carPlayPort == port)
+        }
+        var invalidPort = InstrumentSettings.empty; invalidPort.carPlayPort = 0
+        precondition((try? invalidPort.validated(requireInstrument: false)) == nil)
+        print("PASS: CarPlay control port default, range validation and persistence including 7002")
         defaults.removeObject(forKey: "weatherCacheMinutes")
         precondition(InstrumentSettings.preferences().weatherCacheMinutes == 30)
         precondition(InstrumentSettings.empty.weatherCacheMinutes == 30)
@@ -51,8 +66,10 @@ enum InstrumentSettingsSmoke {
         let carQR = try EasyConnInvitation(payload: "http://www.carbit.com.cn/downsdk/767/768/_sdk?modelid=66660798&action=9&ssid=DIRECT-go-Test&pwd=12345678&name=HJ-Sync-Test")
         var previousNetwork = InstrumentSettings.empty.applying(invitation)
         previousNetwork.autoConnectInstrument = true; previousNetwork.autoStartCarPlay = true
+        previousNetwork.carPlayPort = 7002
         let discoveredNetwork = try previousNetwork.applying(carQR).validated(requireInstrument: true)
         precondition(discoveredNetwork.host.isEmpty && discoveredNetwork.discoverInstrument && discoveredNetwork.canConnect)
+        precondition(discoveredNetwork.carPlayPort == 7002, "QR changes must preserve the CarPlay control port")
         precondition(discoveredNetwork.autoConnectInstrument && discoveredNetwork.autoStartCarPlay)
         // 偏好保存测试不写真实网络密码到测试机器钥匙串。
         var preferenceOnly = discoveredNetwork; preferenceOnly.ssid = ""; preferenceOnly.password = ""

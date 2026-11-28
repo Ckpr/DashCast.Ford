@@ -24,6 +24,7 @@ struct InstrumentSettings: Equatable {
     var resolution: Resolution = .haojueInstrument
     static let weatherCacheOptions = [5, 10, 30, 60]
     var weatherCacheMinutes: Int = 30
+    var carPlayPort: UInt16 = 7000
     var passwordIsKnown: Bool
 
     static func load() throws -> InstrumentSettings {
@@ -52,6 +53,7 @@ struct InstrumentSettings: Equatable {
             rightHandDrive: defaults.object(forKey: "rightHandDrive") as? Bool ?? false,
             resolution: Resolution(rawValue: defaults.string(forKey: "carPlayResolution") ?? "") ?? .haojueInstrument,
             weatherCacheMinutes: weatherCacheOptions.contains(defaults.integer(forKey: "weatherCacheMinutes")) ? defaults.integer(forKey: "weatherCacheMinutes") : 30,
+            carPlayPort: UInt16(exactly: defaults.integer(forKey: "carPlayPort")).flatMap { $0 > 0 ? $0 : nil } ?? 7000,
             passwordIsKnown: false)
     }
     static var empty: InstrumentSettings {
@@ -70,6 +72,7 @@ struct InstrumentSettings: Equatable {
             throw ConfigurationError("请输入 Wi-Fi 名称。")
         }
         if requireInstrument && value.host.isEmpty && !discoverInstrument { throw ConfigurationError("请输入仪表的 IPv4 地址。") }
+        guard carPlayPort > 0 else { throw ConfigurationError("CarPlay 控制端口必须在 1～65535 之间。") }
         guard Self.weatherCacheOptions.contains(weatherCacheMinutes) else { throw ConfigurationError("天气缓存时间必须是 5、10、30 或 60 分钟。") }
         guard (1...196).contains(wifiChannel) else { throw ConfigurationError("Wi-Fi 信道必须在 1～196 之间。") }
         return value
@@ -98,6 +101,7 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.rightHandDrive, forKey: "rightHandDrive")
         defaults.set(value.resolution.rawValue, forKey: "carPlayResolution")
         defaults.set(value.weatherCacheMinutes, forKey: "weatherCacheMinutes")
+        defaults.set(Int(value.carPlayPort), forKey: "carPlayPort")
         return value
     }
     func applying(_ invitation: EasyConnInvitation) -> InstrumentSettings {

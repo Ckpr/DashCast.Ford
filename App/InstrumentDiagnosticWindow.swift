@@ -27,6 +27,9 @@ final class InstrumentDiagnosticWindow: UIWindow {
                 }
             }
         }
+        if event.type == .remoteControl {
+            RuntimeDiagnostics.shared.record("媒体诊断：窗口收到系统 remoteControl 事件 subtype=\(event.subtype.rawValue) uptime=\(event.timestamp) 学习窗口=\(InstrumentButtonLearning.shared.isLearning)；仅记录，继续系统分发，来源未知。")
+        }
         super.sendEvent(event)
     }
     /// 递归检查文本输入焦点，不读取文本、字符、密码或设备名称。

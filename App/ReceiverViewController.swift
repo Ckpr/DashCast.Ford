@@ -15,6 +15,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private let backgroundExperiment = CarPlayBackgroundExperiment()
     private let silentKeepAlive = SilentAudioKeepAlive()
     private let localVolume = LocalMediaVolume()
+    private let mediaControlDiagnostics = MediaControlDiagnostics()
     private let callObserver = InstrumentCallObserver()
     private var musicPlayback: CarPlayMusicControl.Playback?
     private var settings = InstrumentSettings.empty
@@ -55,6 +56,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     override func viewDidLoad() {
         super.viewDidLoad(); attachInlineVideo(); wireControls(); wireSessions(); backgroundExperiment.stop()
+        mediaControlDiagnostics.start()
         do { settings = try InstrumentSettings.load() }
         catch { settings = InstrumentSettings.preferences(); log("无法读取已保存的 Wi-Fi 密码，请在设置中重新输入。") }
         loadIdentityIfNeeded()
@@ -253,12 +255,14 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         let channel = value.wifiChannel
         var config = ReceiverConfiguration(address: address, ssid: value.ssid, password: value.password, wifiChannel: channel,
             audioEnabled: false, deviceID: ReceiverConfiguration.persistentDeviceID())
+        config.port = value.carPlayPort
         config.rightHandDrive = value.rightHandDrive
         config.squareCarPlay = value.squareCarPlay
         config.width = value.resolution.dimensions.width
         config.height = value.resolution.dimensions.height
         try config.validate()
         logAudioRoute("CarPlay 启动")
+        log("CarPlay 配置的控制端口：\(config.port)；实际监听端口以监听就绪日志为准。")
         log("请求 CarPlay 分辨率：\(value.resolution.title)；实际视频尺寸以收到的码流为准。")
         running = true; carPlayControlConnected = false; musicPlayback = nil
         easyConn.resetVideo()
@@ -353,7 +357,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             cancelInstrumentConnection()
         }
         updateKeepAlive(previous: previous)
-        if running && (previous.resolution != value.resolution || previous.rightHandDrive != value.rightHandDrive || previous.ssid != value.ssid || previous.password != value.password || previous.wifiChannel != value.wifiChannel || previous.squareCarPlay != value.squareCarPlay) {
+        if running && (previous.carPlayPort != value.carPlayPort || previous.resolution != value.resolution || previous.rightHandDrive != value.rightHandDrive || previous.ssid != value.ssid || previous.password != value.password || previous.wifiChannel != value.wifiChannel || previous.squareCarPlay != value.squareCarPlay) {
             log("设置已保存，重新开启 CarPlay 后生效")
         }
     }
@@ -553,7 +557,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         let age = lastVideoTime == 0 ? -1 : ProcessInfo.processInfo.systemUptime - lastVideoTime
         RuntimeDiagnostics.shared.record(String(format: "运行检查 app=%d PiP=%@ 挂起=%@ 收帧=%llu 视频年龄=%.1fs 热状态=%d",
             UIApplication.shared.applicationState.rawValue, String(pictureInPicture.isActive), String(pictureInPicture.isSuspended), videoCount, age,
-            ProcessInfo.processInfo.thermalState.rawValue) + " " + easyConn.healthSummary() + " " + PlaybackAudioSession.shared.diagnosticSummary() + " " + backgroundExperiment.diagnosticSummary + " " + silentKeepAlive.diagnosticSummary)
+            ProcessInfo.processInfo.thermalState.rawValue) + " " + easyConn.healthSummary() + " " + PlaybackAudioSession.shared.diagnosticSummary() + " " + backgroundExperiment.diagnosticSummary + " " + silentKeepAlive.diagnosticSummary + " " + mediaControlDiagnostics.diagnosticSummary)
     }
     @objc private func audioRouteChanged(_ note: Notification) {
         let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue ?? 0
