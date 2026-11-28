@@ -12,16 +12,12 @@ enum InstrumentSettingsSmoke {
                 else { defaults.removeObject(forKey: key) }
             }
         }
-        defaults.removeObject(forKey: "mediaButtonTest")
-        precondition(!InstrumentSettings.preferences().mediaButtonTest && !InstrumentSettings.empty.mediaButtonTest)
-        var mediaTest = InstrumentSettings.empty; mediaTest.mediaButtonTest = true
-        _ = try mediaTest.save()
-        precondition(InstrumentSettings.preferences().mediaButtonTest)
-        let testInvitation = try EasyConnInvitation(payload: "http://192.168.1.1/connect?action=wifi&ssid=Test&pwd=&ip=192.168.1.1")
-        precondition(mediaTest.applying(testInvitation).mediaButtonTest)
-        mediaTest.mediaButtonTest = false; _ = try mediaTest.save()
-        precondition(!InstrumentSettings.preferences().mediaButtonTest)
-        print("PASS: media button experiment defaults off, persists opt-in/out and survives QR updates")
+        defaults.set(true, forKey: "mediaButtonTest")
+        defaults.set(Data([1,2,3]), forKey: "instrumentButtonBindings")
+        _ = InstrumentSettings.preferences()
+        precondition(defaults.object(forKey: "mediaButtonTest") == nil)
+        precondition(defaults.object(forKey: "instrumentButtonBindings") == nil)
+        print("PASS: obsolete media experiment and button bindings are cleared without restoring input handlers")
         defaults.removeObject(forKey: "carPlayPort")
         precondition(InstrumentSettings.preferences().carPlayPort == 7000)
         precondition(InstrumentSettings.empty.carPlayPort == 7000)
@@ -135,6 +131,7 @@ enum InstrumentSettingsSmoke {
             var config = ReceiverConfiguration(address: "127.0.0.1", ssid: "", password: "", deviceID: "02:00:00:00:00:01")
             config.squareCarPlay = square
             let info = CarPlayInfo.build(config)
+            precondition(devices.count == 1 && devices[0]["uuid"] as? String == "2a2a2a2a")
             let display = (info["displays"] as! [[String: Any]])[0]
             let area = (display["viewAreas"] as! [[String: Any]])[0]
             precondition((display["cornerMasks"] as? Bool == true) == square)
@@ -165,12 +162,6 @@ enum InstrumentSettingsSmoke {
             }
         }
         print("PASS: auto-connect defaults/persistence/QR preservation and complete network configuration requirements")
-        var learned = InstrumentSettings.empty
-        let event = InstrumentButtonEvent(code: 4357, type: 4)!
-        learned.buttonBindings.learn(event, as: .left)
-        _ = try learned.save()
-        precondition(InstrumentSettings.preferences().buttonBindings.action(for: event) == .left)
-        precondition(learned.applying(invitation).buttonBindings.action(for: event) == .left)
         for live in [false, true] {
             for silent in [false, true] {
                 var settings = InstrumentSettings.empty
@@ -213,9 +204,7 @@ enum InstrumentSettingsSmoke {
             }
             _ = try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
             let devices = info["hidDevices"] as! [[String: Any]]
-            precondition(devices.contains { $0["uuid"] as? String == CarPlayMusicControl.hidID && $0["hidDescriptor"] as? Data == CarPlayMusicControl.descriptor })
-            precondition(devices.contains { $0["uuid"] as? String == CarPlayNavigationControl.hidID && $0["hidDescriptor"] as? Data == CarPlayNavigationControl.descriptor })
-            precondition(devices.contains { $0["uuid"] as? String == CarPlayButtonControl.phoneHID && $0["hidDescriptor"] as? Data == CarPlayButtonControl.phoneDescriptor })
+            precondition(devices.count == 1 && devices[0]["uuid"] as? String == "2a2a2a2a")
             let display = (info["displays"] as! [[String: Any]])[0]
             precondition(display["features"] as? Int == 10)
             precondition(display["widthPixels"] as? Int == config.width)

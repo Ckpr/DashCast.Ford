@@ -82,9 +82,6 @@ shared = 'Shared/CarPlayActivityAttributes.swift'
 assert shared in app_sources and shared in widget_sources
 assert 'App/AppDelegate.swift' in app_sources
 assert {'App/DashCastAutomation.swift', 'App/DashCastAppIntents.swift'} <= app_sources
-assert 'App/InstrumentCallObserver.swift' in app_sources
-assert {'App/MediaControlDiagnostics.swift', 'Sources/TDSCarKitCore/MediaControlTrace.swift'} <= app_sources
-assert {'App/InstrumentDiagnosticWindow.swift', 'Sources/TDSCarKitCore/PhysicalPressTrace.swift'} <= app_sources
 assert {'App/InstrumentWeatherService.swift', 'Sources/TDSCarKitCore/InstrumentWeather.swift'} <= app_sources
 assert {'App/InstrumentVideoTranscoder.swift', 'Sources/TDSCarKitCore/InstrumentVideoProfile.swift'} <= app_sources
 assert 'Activity/CarPlayLiveActivity.swift' not in app_sources
@@ -105,3 +102,5 @@ for config in objects[widget['buildConfigurationList']]['buildConfigurations']:
     assert settings['PRODUCT_BUNDLE_IDENTIFIER'] == 'local.tds.carkit.Activity'
     assert settings['APPLICATION_EXTENSION_API_ONLY'] == 'YES'
 print('PASS: project syntax, source files, shared attributes, extension dependency/embedding, bundle version and Live Activity/BLE declarations')
+
+assert not any("ButtonLearning" in path or "MediaControlDiagnostics" in path or "LocalAudioControl" in path for path in app_sources)

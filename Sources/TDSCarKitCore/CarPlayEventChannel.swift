@@ -4,16 +4,6 @@ import CoreFoundation
 
 /// 事件通道使用接收端视角的密钥名称，与控制通道的方向约定不同。
 enum CarPlayEventChannel {
-    /// Siri 使用专用事件命令；音量交由本机控制，其他按键仍按 HID 描述符发送。
-    static func buttonCommands(_ action: InstrumentButtonAction) -> (press: [String: Any], release: [String: Any])? {
-        if action == .siri {
-            return (["type": "requestSiri", "params": ["siriAction": 2]],
-                    ["type": "requestSiri", "params": ["siriAction": 3]])
-        }
-        guard let report = CarPlayButtonControl.report(action) else { return nil }
-        return (["type": "hidSendReport", "uuid": report.id, "hidReport": report.press],
-                ["type": "hidSendReport", "uuid": report.id, "hidReport": report.release])
-    }
     static func receiverCipher(secret: SymmetricKey) -> ControlCipher {
         ControlCipher(readKey: PairVerify.derive(secret, salt: "Events-Salt", info: "Events-Read-Encryption-Key"),
             writeKey: PairVerify.derive(secret, salt: "Events-Salt", info: "Events-Write-Encryption-Key"))

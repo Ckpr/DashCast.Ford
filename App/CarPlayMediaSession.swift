@@ -15,16 +15,12 @@ final class CarPlayMediaSession {
     private var audio: [Int: CarPlayAudio] = [:]
     private let audioEnabled: Bool
     private let squareCarPlay: Bool
-    private var mediaControlReady = false
     private var recorded = false
-    private var navigationQueue: [InstrumentButtonAction] = []
-    private var navigationSending = false
     private var stopped = false
     private var eventReceivedBytes = 0
     private var eventPlaintextBytes = 0
     private var eventMessages = 0
     private var eventResponses = 0
-    private var siriSequences = Set<Int>()
     private var lastEventDiagnostic = -Double.infinity
     private var eventCipher: ControlCipher?
     private var eventParser = RTSPParser(allowResponses: true)
@@ -35,7 +31,6 @@ final class CarPlayMediaSession {
     var onLog: ((String) -> Void)?
     var onVideo: ((Data) -> Void)?
     var onVehicleUIRequested: (() -> Void)?
-    var onMediaControlReady: ((Bool) -> Void)?
     init(queue: DispatchQueue, secret: SymmetricKey, peerAddress: String, audioEnabled: Bool, squareCarPlay: Bool = false) {
         self.queue = queue; self.secret = secret; self.peerAddress = peerAddress; self.audioEnabled = audioEnabled
         self.squareCarPlay = squareCarPlay
@@ -168,17 +163,14 @@ final class CarPlayMediaSession {
             guard let self, let connection, self.event === connection else { return }
             self.logEventDiagnostics(reason: "Event channel closed", force: true)
             self.event = nil; self.eventCipher = nil
-            self.notifyMediaControlReadiness()
         }
         connection.start()
-        notifyMediaControlReadiness()
     }
-    /// RECORD 应答排入发送队列后，报告当前事件通道的媒体按键就绪状态。
+    /// RECORD 应答排入发送队列后，记录媒体会话就绪状态。
     func recordAccepted() {
         guard !stopped, !recorded else { return }
         recorded = true
         onLog?("CarPlay 媒体会话已就绪，等待真实视频和手机音频请求。")
-        notifyMediaControlReadiness()
     }
 
     /// 记录控制和事件通道的资源字段，不输出身份或认证内容。
@@ -242,46 +234,8 @@ final class CarPlayMediaSession {
     private func observeEventResponse(_ response: RTSPRequest) {
         eventResponses += 1
         let code = Int(response.target) ?? 0
-        let siri = response.headers["cseq"].flatMap(Int.init).map { siriSequences.remove($0) != nil } ?? false
-        if siri { onLog?("Siri 专用命令应答：\(CarPlayEventChannel.responseDetails(response))；协议应答不代表界面已出现。") }
-        if !siri && (eventResponses <= 5 || !response.body.isEmpty || !(200...299).contains(code)) {
+        if eventResponses <= 5 || !response.body.isEmpty || !(200...299).contains(code) {
             onLog?("事件命令应答：\(CarPlayEventChannel.responseDetails(response))")
-        }
-    }
-
-    private func rememberSiriSequence(_ sequence: Int) {
-        siriSequences.insert(sequence)
-        while siriSequences.count > 32, let oldest = siriSequences.min() { siriSequences.remove(oldest) }
-    }
-
-    private func notifyMediaControlReadiness() {
-        let ready = !stopped && recorded && event != nil
-        guard ready != mediaControlReady else { return }
-        mediaControlReady = ready
-        onMediaControlReady?(ready)
-    }
-
-    /// 模拟媒体键按下与抬起；完成只表示命令已提交，不预测手机播放状态。
-    func music(_ action: CarPlayMusicControl.Action, completion: @escaping (Bool) -> Void) {
-        guard mediaControlReady, let connection = event else { completion(false); return }
-        do {
-            try sendEventCommand(["type": "hidSendReport", "uuid": CarPlayMusicControl.hidID, "hidReport": Data([action.rawValue])])
-            queue.asyncAfter(deadline: .now() + 0.08) { [weak self, weak connection] in
-                guard let self, let connection, !self.stopped, self.event === connection else { completion(false); return }
-                do {
-                    try self.sendEventCommand(["type": "hidSendReport", "uuid": CarPlayMusicControl.hidID, "hidReport": Data([0])])
-                    self.onLog?("CarPlay 音乐按键已提交：\(action)，等待手机状态反馈。")
-                    completion(true)
-                } catch {
-                    self.onLog?("音乐按键抬起失败：\(error)")
-                    self.event?.stop(); self.event = nil; self.eventCipher = nil
-                    self.notifyMediaControlReadiness(); completion(false)
-                }
-            }
-        } catch {
-            onLog?("音乐按键发送失败：\(error)")
-            event?.stop(); event = nil; eventCipher = nil
-            notifyMediaControlReadiness(); completion(false)
         }
     }
 
@@ -291,46 +245,7 @@ final class CarPlayMediaSession {
             let report = Data([0, down ? 1 : 0, UInt8(truncatingIfNeeded: x), UInt8(truncatingIfNeeded: x >> 8),
                 UInt8(truncatingIfNeeded: y), UInt8(truncatingIfNeeded: y >> 8), 1, 0, 0, 0, 0, 0])
             try sendEventCommand(["type": "hidSendReport", "uuid": "2a2a2a2a", "hidReport": report])
-        } catch { onLog?("Touch write failed: \(error)"); event?.stop(); event = nil; eventCipher = nil; notifyMediaControlReadiness() }
-    }
-    /// 按事件顺序发送按下/释放，避免连续手把输入留下未释放的按键。
-    func navigate(_ action: InstrumentButtonAction) {
-        guard mediaControlReady else { onLog?("CarPlay 按键未发送：控制通道尚未就绪。"); return }
-        guard navigationQueue.count < 16 else { onLog?("CarPlay 按键队列已满，忽略本次输入。"); return }
-        navigationQueue.append(action); sendNextNavigation()
-    }
-    private func sendNextNavigation() {
-        guard !navigationSending, !navigationQueue.isEmpty else { return }
-        guard mediaControlReady, let connection = event else { navigationQueue = []; return }
-        let action = navigationQueue.removeFirst(); navigationSending = true
-        guard let commands = CarPlayEventChannel.buttonCommands(action) else {
-            onLog?("CarPlay 事件通道不处理本机音量动作：\(action.title)")
-            navigationSending = false; sendNextNavigation(); return
-        }
-        do {
-            let sequence = try sendEventCommand(commands.press)
-            if action == .siri {
-                rememberSiriSequence(sequence)
-                onLog?("Siri requestSiri 按下已提交：siriAction=2 CSeq=\(sequence)；等待手机应答。")
-            }
-            queue.asyncAfter(deadline: .now() + 0.08) { [weak self, weak connection] in
-                guard let self else { return }
-                guard let connection, !self.stopped, self.event === connection else {
-                    self.navigationQueue = []; self.navigationSending = false; return
-                }
-                do {
-                    let released = try self.sendEventCommand(commands.release)
-                    if action == .siri { self.rememberSiriSequence(released) }
-                    self.onLog?("CarPlay 手把动作已提交并释放：\(action.title)，命令=\(commands.press["type"] ?? "未知") CSeq=\(sequence)/\(released)；实际响应以手机为准。")
-                    self.navigationSending = false; self.sendNextNavigation()
-                } catch { self.navigationFailed(error) }
-            }
-        } catch { navigationFailed(error) }
-    }
-    private func navigationFailed(_ error: Error) {
-        navigationQueue = []; navigationSending = false
-        onLog?("CarPlay 手把事件写入失败：\(error)")
-        event?.stop(); event = nil; eventCipher = nil; notifyMediaControlReadiness()
+        } catch { onLog?("Touch write failed: \(error)"); event?.stop(); event = nil; eventCipher = nil }
     }
     /// 经现有加密事件通道请求新的 IDR，限制频率以免反复重启发送端编码器。
     func requestKeyframe() {
@@ -341,15 +256,12 @@ final class CarPlayMediaSession {
             try sendEventCommand(["type": "forceKeyFrame"])
             lastKeyframeRequest = now
             onLog?("视频关键帧请求已加入事件通道写入队列。")
-        } catch { onLog?("视频关键帧请求失败：\(error)"); event?.stop(); event = nil; eventCipher = nil; notifyMediaControlReadiness() }
+        } catch { onLog?("视频关键帧请求失败：\(error)"); event?.stop(); event = nil; eventCipher = nil }
     }
     func stop() {
         if !stopped { logEventDiagnostics(reason: "停止会话", force: true) }
         stopped = true
-        navigationQueue = []; navigationSending = false
-        siriSequences = []
         recorded = false
-        notifyMediaControlReadiness()
         audio.values.forEach { $0.stop() }; audio.removeAll()
         eventListener?.stop(); videoListener?.stop(); event?.stop(); video?.stop(); timing?.stop()
         eventListener = nil; videoListener = nil; event = nil; video = nil; timing = nil; screen = nil; eventCipher = nil

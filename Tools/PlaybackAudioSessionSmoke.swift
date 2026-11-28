@@ -40,18 +40,6 @@ enum PlaybackAudioSessionSmoke {
         precondition(effects.last!! == .init(pictureInPicture: true, microphone: false), "stopping silent keep-alive deactivated PiP")
         try session.release(pip)
         precondition(effects.last! == nil)
-        let experiment = UUID()
-        try session.acquire(keepAlive, owner: .silentKeepAlive)
-        try session.acquire(experiment, owner: .mediaButtonTest)
-        precondition(effects.last!!.exclusiveMediaTest)
-        try session.acquire(pip, owner: .pictureInPicture)
-        try session.release(keepAlive)
-        precondition(effects.last!!.exclusiveMediaTest, "other owner release lost exclusive test session")
-        try session.release(experiment)
-        precondition(!effects.last!!.exclusiveMediaTest && effects.last!!.pictureInPicture, "test shutdown must restore remaining mixed session")
-        try session.release(pip)
-        precondition(effects.last! == nil)
-        print("PASS: exclusive media button test preserves ownership and restores mixed playback on shutdown")
         var rejected = true; var activations = 0
         let failing = PlaybackAudioSession(apply: { _ in
             activations += 1

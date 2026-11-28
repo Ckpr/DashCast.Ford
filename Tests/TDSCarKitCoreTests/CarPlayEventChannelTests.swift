@@ -3,22 +3,6 @@ import CryptoKit
 @testable import TDSCarKitCore
 
 final class CarPlayEventChannelTests: XCTestCase {
-    func testSiriUsesDedicatedCommandAndVolumeNeverFallsBackToHID() throws {
-        let commands = try XCTUnwrap(CarPlayEventChannel.buttonCommands(.siri))
-        for (index, command) in [commands.press, commands.release].enumerated() {
-            var parser = RTSPParser()
-            let message = try XCTUnwrap(parser.append(CarPlayEventChannel.command(command, sequence: 40 + index)).first)
-            let body = try XCTUnwrap(PropertyListSerialization.propertyList(from: message.body, format: nil) as? [String: Any])
-            XCTAssertEqual(body["type"] as? String, "requestSiri")
-            XCTAssertEqual((body["params"] as? [String: Any])?["siriAction"] as? Int, 2 + index)
-            XCTAssertNil(body["hidReport"]); XCTAssertEqual(message.headers["cseq"], String(40 + index))
-        }
-        for action in [InstrumentButtonAction.volumeUp, .volumeDown, .mute] {
-            XCTAssertNil(CarPlayEventChannel.buttonCommands(action))
-        }
-        XCTAssertNotNil(CarPlayEventChannel.buttonCommands(.playPause))
-        XCTAssertNotNil(CarPlayEventChannel.buttonCommands(.endCall))
-    }
     private func bytes(_ hex: String) -> Data {
         let characters = Array(hex)
         return Data(stride(from: 0, to: characters.count, by: 2).map {
@@ -43,8 +27,8 @@ final class CarPlayEventChannelTests: XCTestCase {
         let phone = ControlCipher(
             readKey: PairVerify.derive(secret, salt: "Events-Salt", info: "Events-Write-Encryption-Key"),
             writeKey: PairVerify.derive(secret, salt: "Events-Salt", info: "Events-Read-Encryption-Key"))
-        let command = try CarPlayEventChannel.command(["type": "hidSendReport", "uuid": CarPlayMusicControl.hidID,
-            "hidReport": Data([CarPlayMusicControl.Action.pause.rawValue])], sequence: 7)
+        let command = try CarPlayEventChannel.command(["type": "hidSendReport", "uuid": "test-hid-fixture",
+            "hidReport": Data([0xb1])], sequence: 7)
         var phoneParser = RTSPParser()
         let decoded = try XCTUnwrap(phoneParser.append(phone.receive(receiver.encrypt(command))).first)
         XCTAssertEqual(decoded.method, "POST"); XCTAssertEqual(decoded.target, "/command")

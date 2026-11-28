@@ -185,13 +185,10 @@ enum EasyConnSmoke {
     private static func checkDiagnostics() throws {
         let body = Data(#"{"code":4359,"type":4,"extra":"do-not-log-this"}"#.utf8)
         let button = EasyConnWire.observeBusiness(.init(command: 0x10350, body: body))
-        precondition(button.reply == 0x80000010 && button.message.contains("4359") && button.message.contains("长按"))
+        precondition(button.reply == 0x10351 && button.message.contains("4359") && button.message.contains("长按"))
         precondition(!button.message.contains("do-not-log-this"))
-        precondition(EasyConnWire.buttonEvent(.init(command: 0x10350, body: body)) == InstrumentButtonEvent(code: 4359, type: 4))
-        precondition(EasyConnWire.buttonEvent(.init(command: 0x10350, body: Data(#"{"code":4357,"type":3}"#.utf8))) == nil)
         for invalid in [#"{"code":true,"type":2}"#, #"{"code":1.5,"type":2}"#, #"{"code":2147483648,"type":2}"#, #"{"code":4359}"#, "not-json"] {
             precondition(EasyConnWire.observeBusiness(.init(command: 0x10350, body: Data(invalid.utf8))).reply == 0x80000020)
-            precondition(EasyConnWire.buttonEvent(.init(command: 0x10350, body: Data(invalid.utf8))) == nil)
         }
         let capabilities = EasyConnWire.buttonCapabilityDiagnostic(Data(#"{"supportFunction":16384,"bluetoothPolicy":2,"supportHID":true,"supportDownloadScreenEvt":false,"token":"secret-token","btName":"secret-device","sn":"secret-sn"}"#.utf8))
         precondition(capabilities.contains("BLE_HID能力位=true") && capabilities.contains("supportHID=true"))
@@ -210,7 +207,6 @@ enum EasyConnSmoke {
         let envelope = EasyConnWire.little(0x10350) + EasyConnWire.little(0) + EasyConnWire.little(7) + EasyConnWire.little(0) + body
         let extended = EasyConnWire.observeBusiness(.init(command: 0x10600, body: envelope))
         precondition(extended.message.contains("4359") && extended.message.contains("request=7") && !extended.message.contains("do-not-log-this"))
-        precondition(EasyConnWire.buttonEvent(.init(command: 0x10600, body: envelope)) == nil)
         for length in 0..<16 {
             precondition(EasyConnWire.observeBusiness(.init(command: 0x10600, body: Data(count: length))).reply == 0x80000020)
         }

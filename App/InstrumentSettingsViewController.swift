@@ -5,7 +5,7 @@ import AVFoundation
 final class InstrumentSettingsViewController: UITableViewController, UITextFieldDelegate {
     enum Purpose { case settings, connect }
     private enum Section: Int, CaseIterable {
-        case network, instrument, automatic, carPlay, background, mediaTest, learning, weather, about
+        case network, instrument, automatic, carPlay, background, weather, about
         var title: String {
             switch self {
             case .network: return "网络设置"
@@ -13,8 +13,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             case .automatic: return "自动连接"
             case .carPlay: return "CarPlay"
             case .background: return "后台保活"
-            case .mediaTest: return "媒体按键实验"
-            case .learning: return "按键学习"
             case .weather: return "天气"
             case .about: return "关于"
             }
@@ -30,15 +28,11 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let background = UISwitch()
     private let liveActivity = UISwitch()
     private let silentAudio = UISwitch()
-    private let mediaTest = UISwitch()
     private let autoConnect = UISwitch()
     private let autoStart = UISwitch()
     private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: NSObjectProtocol?
-    private let learningScope = UUID()
-    private var learningID: UUID?
-    private var learningAlert: UIAlertController?
     var onSaved: ((InstrumentSettings) -> Void)?
     var onConnect: ((InstrumentSettings) -> Void)?
 
@@ -78,8 +72,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         liveActivity.isOn = draft.liveActivityKeepAlive; silentAudio.isOn = draft.silentAudioKeepAlive
         liveActivity.accessibilityLabel = "实时活动与 BLE 保活"
         silentAudio.accessibilityLabel = "静音音频保活"
-        mediaTest.isOn = draft.mediaButtonTest
-        mediaTest.accessibilityLabel = "媒体按键接收测试"
         autoConnect.isOn = draft.autoConnectInstrument; autoStart.isOn = draft.autoStartCarPlay
         autoConnect.accessibilityLabel = "打开 App 自动连接仪表"
         autoStart.accessibilityLabel = "连接仪表后自动开启 CarPlay"
@@ -95,20 +87,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     deinit {
         if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
-        let scope = learningScope, pending = learningID
-        DispatchQueue.main.async {
-            if let pending { InstrumentButtonLearning.shared.end(owner: pending) }
-            InstrumentButtonLearning.shared.resumeActions(owner: scope)
-        }
-    }
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        if purpose == .settings { InstrumentButtonLearning.shared.suspendActions(owner: learningScope) }
-    }
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        finishLearning()
-        InstrumentButtonLearning.shared.resumeActions(owner: learningScope)
     }
     // 两个入口共用网络分组；连接页另外显示仪表 IP 和连接操作。
     override func numberOfSections(in tableView: UITableView) -> Int { purpose == .settings ? Section.allCases.count : 3 }
@@ -122,8 +100,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         case .automatic: return 2
         case .carPlay: return 6
         case .background: return 3
-        case .mediaTest: return 1
-        case .learning: return InstrumentButtonAction.allCases.count
         case .weather: return 2
         case .about: return 1
         }
@@ -171,13 +147,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         } else if section == .background {
             cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活"][indexPath.row]
             cell.accessoryView = [background, liveActivity, silentAudio][indexPath.row]
-        } else if section == .mediaTest {
-            cell.textLabel?.text = "媒体按键接收测试"; cell.accessoryView = mediaTest
-        } else if section == .learning {
-            let action = InstrumentButtonAction.allCases[indexPath.row]
-            cell.textLabel?.text = action.title; cell.detailTextLabel?.text = draft.buttonBindings.event(for: action)?.title ?? "未学习"
-            cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
-            cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
         } else if section == .weather {
             if indexPath.row == 0 {
                 cell.textLabel?.text = "天气缓存时间"; cell.detailTextLabel?.text = "\(draft.weatherCacheMinutes) 分钟"
@@ -196,7 +165,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if purpose == .connect { if indexPath.section == 2 { save() }; return }
-        if indexPath.section == Section.learning.rawValue { beginLearning(InstrumentButtonAction.allCases[indexPath.row]) }
         if indexPath.section == Section.weather.rawValue {
             if indexPath.row == 0 { chooseWeatherCache() }
             else if let url = URL(string: "https://open-meteo.com/") { UIApplication.shared.open(url) }
@@ -216,53 +184,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             popover.sourceRect = popover.sourceView?.bounds ?? .zero
         }
         present(alert, animated: true)
-    }
-    private func beginLearning(_ action: InstrumentButtonAction) {
-        finishLearning()
-        let id = UUID(); learningID = id
-        let route = AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
-        RuntimeDiagnostics.shared.record("按键学习开始：\(action.title)，窗口=20秒，音频输出类型=[\(route)]；仅接受亿连标准短按/长按，系统物理按键将另行记录，仅诊断；系统蓝牙媒体键尚未接入学习，蓝牙音频路由不代表 HID 已连接。")
-        let alert = UIAlertController(title: "等待“\(action.title)”按键", message: "请在 20 秒内短按或长按手把上的一个键。接听、挂断可与其它功能共用；普通功能之间不能共用同一输入。", preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in self?.finishLearning() })
-        if draft.buttonBindings.event(for: action) != nil {
-            alert.addAction(UIAlertAction(title: "清除绑定", style: .destructive) { [weak self] _ in
-                self?.draft.buttonBindings.clear(action); self?.finishLearning()
-                self?.tableView.reloadSections(IndexSet(integer: Section.learning.rawValue), with: .none)
-            })
-        }
-        learningAlert = alert
-        InstrumentButtonLearning.shared.begin(owner: id) { [weak self] event in
-            guard let self, self.learningID == id else { return }
-            if let conflict = self.draft.buttonBindings.learn(event, as: action) {
-                RuntimeDiagnostics.shared.record("按键学习冲突：code=\(event.code) type=\(event.type)，\(action.title) 与 \(conflict.title) 均为普通功能；原绑定保留。")
-                self.finishLearning { [weak self] in
-                    guard let self, self.view.window != nil else { return }
-                    let warning = UIAlertController(title: "按键冲突", message: "“\(event.title)”已用于“\(conflict.title)”。普通功能不能共用同一输入，请学习其它按键，或先清除原绑定。", preferredStyle: .alert)
-                    warning.addAction(UIAlertAction(title: "好", style: .default))
-                    self.present(warning, animated: true)
-                }
-                return
-            }
-            RuntimeDiagnostics.shared.record("按键学习草稿：code=\(event.code) type=\(event.type) → \(action.title)；通话绑定可共用，等待用户保存。")
-            self.finishLearning(); self.tableView.reloadSections(IndexSet(integer: Section.learning.rawValue), with: .none)
-        }
-        present(alert, animated: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
-            guard let self, self.learningID == id else { return }
-            self.finishLearning()
-            RuntimeDiagnostics.shared.record("按键学习超时：\(action.title)；原绑定保留。")
-        }
-    }
-    private func finishLearning(completion: (() -> Void)? = nil) {
-        if let learningID {
-            InstrumentButtonLearning.shared.end(owner: learningID)
-            RuntimeDiagnostics.shared.record("按键学习窗口结束；随后系统物理按键日志的学习窗口应为 false。")
-        }
-        learningID = nil
-        let alert = learningAlert; learningAlert = nil
-        if let alert, alert.presentingViewController != nil {
-            alert.dismiss(animated: true, completion: completion)
-        } else { completion?() }
     }
     private func currentAudioOutput() -> String {
         let names = AVAudioSession.sharedInstance().currentRoute.outputs.map { port -> String in
@@ -305,7 +226,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         value.carPlayPort = portNumber
         value.keepBackground = background.isOn; value.passwordIsKnown = true
         value.liveActivityKeepAlive = liveActivity.isOn; value.silentAudioKeepAlive = silentAudio.isOn
-        value.mediaButtonTest = mediaTest.isOn
         value.autoConnectInstrument = autoConnect.isOn; value.autoStartCarPlay = autoStart.isOn
         value.squareCarPlay = squareCarPlay.isOn
         value.rightHandDrive = drivingSide.selectedSegmentIndex == 1

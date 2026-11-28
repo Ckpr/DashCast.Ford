@@ -13,14 +13,12 @@ struct InstrumentSettings: Equatable {
     var keepBackground: Bool
     var liveActivityKeepAlive: Bool = false
     var silentAudioKeepAlive: Bool = true
-    var mediaButtonTest: Bool = false
     var autoConnectInstrument: Bool = false
     var autoStartCarPlay: Bool = false
     var wifiChannel: UInt8 = 36
     var squareCarPlay: Bool = false
     var discoverInstrument: Bool = false
     var instrumentName: String = ""
-    var buttonBindings = InstrumentButtonBindings()
     var rightHandDrive: Bool = false
     var resolution: Resolution = .haojueInstrument
     static let weatherCacheOptions = [5, 10, 30, 60]
@@ -36,6 +34,8 @@ struct InstrumentSettings: Equatable {
     }
     static func preferences() -> InstrumentSettings {
         let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "mediaButtonTest")
+        defaults.removeObject(forKey: "instrumentButtonBindings")
         if defaults.string(forKey: "carPlayResolution") != Resolution.haojueInstrument.rawValue {
             defaults.set(Resolution.haojueInstrument.rawValue, forKey: "carPlayResolution")
         }
@@ -44,14 +44,12 @@ struct InstrumentSettings: Equatable {
             keepBackground: defaults.bool(forKey: "keepLocalConnectionInBackground"),
             liveActivityKeepAlive: defaults.bool(forKey: "liveActivityBLEKeepAlive"),
             silentAudioKeepAlive: defaults.object(forKey: "silentAudioKeepAlive") as? Bool ?? true,
-            mediaButtonTest: defaults.bool(forKey: "mediaButtonTest"),
             autoConnectInstrument: defaults.bool(forKey: "autoConnectInstrument"),
             autoStartCarPlay: defaults.bool(forKey: "autoStartCarPlay"),
             wifiChannel: UInt8(exactly: defaults.integer(forKey: "wifiChannel")).flatMap { (1...196).contains($0) ? $0 : nil } ?? 36,
             squareCarPlay: defaults.bool(forKey: "squareCarPlay"),
             discoverInstrument: defaults.bool(forKey: "discoverInstrument"),
             instrumentName: defaults.string(forKey: "instrumentName") ?? "",
-            buttonBindings: InstrumentButtonBindings(data: defaults.data(forKey: "instrumentButtonBindings")),
             rightHandDrive: defaults.object(forKey: "rightHandDrive") as? Bool ?? false,
             resolution: Resolution(rawValue: defaults.string(forKey: "carPlayResolution") ?? "") ?? .haojueInstrument,
             weatherCacheMinutes: weatherCacheOptions.contains(defaults.integer(forKey: "weatherCacheMinutes")) ? defaults.integer(forKey: "weatherCacheMinutes") : 30,
@@ -97,14 +95,12 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.keepBackground, forKey: "keepLocalConnectionInBackground")
         defaults.set(value.liveActivityKeepAlive, forKey: "liveActivityBLEKeepAlive")
         defaults.set(value.silentAudioKeepAlive, forKey: "silentAudioKeepAlive")
-        defaults.set(value.mediaButtonTest, forKey: "mediaButtonTest")
         defaults.set(value.autoConnectInstrument, forKey: "autoConnectInstrument")
         defaults.set(value.autoStartCarPlay, forKey: "autoStartCarPlay")
         defaults.set(Int(value.wifiChannel), forKey: "wifiChannel")
         defaults.set(value.squareCarPlay, forKey: "squareCarPlay")
         defaults.set(value.discoverInstrument, forKey: "discoverInstrument")
         defaults.set(value.instrumentName, forKey: "instrumentName")
-        defaults.set(value.buttonBindings.data, forKey: "instrumentButtonBindings")
         defaults.set(value.rightHandDrive, forKey: "rightHandDrive")
         defaults.set(value.resolution.rawValue, forKey: "carPlayResolution")
         defaults.set(value.weatherCacheMinutes, forKey: "weatherCacheMinutes")

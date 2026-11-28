@@ -57,7 +57,6 @@ final class EasyConnSender {
     var onLog: ((String) -> Void)?
     var onStatus: ((String, Bool) -> Void)?
     var onNeedsKeyframe: (() -> Void)?
-    var onButton: ((InstrumentButtonEvent) -> Void)?
     var onWeatherRequest: ((@escaping (Result<Data, Error>) -> Void) -> Void)?
     private var weatherPending = false
 
@@ -341,12 +340,6 @@ final class EasyConnSender {
             else if command != 0x70000001 {
                 let observation = EasyConnWire.observeBusiness(packet)
                 log(observation.message)
-                if let button = EasyConnWire.buttonEvent(packet) {
-                    send(EasyConnWire.business(0x10351), id: id)
-                    let run = generation
-                    DispatchQueue.main.async { [weak self] in self?.deliverButton(button, run: run) }
-                    return
-                }
                 if let reply = observation.reply {
                     let body = reply == 0x80000020 ? Data("{\"errCode\":-2147483647}".utf8) : Data()
                     send(EasyConnWire.business(reply, body), id: id)
@@ -416,11 +409,6 @@ final class EasyConnSender {
         timer.schedule(deadline: .now() + 4, repeating: 4)
         timer.setEventHandler { [weak self] in self?.send(EasyConnWire.business(0x70000000), id: id) }
         heartbeat = timer; timer.resume()
-    }
-    private func deliverButton(_ button: InstrumentButtonEvent, run: UUID) {
-        dispatchPrecondition(condition: .onQueue(.main))
-        guard queue.sync(execute: { generation == run }) else { return }
-        onButton?(button)
     }
     func enqueue(_ sample: CMSampleBuffer, keyframe: Bool) {
         guard slots.wait(timeout: .now()) == .success else {

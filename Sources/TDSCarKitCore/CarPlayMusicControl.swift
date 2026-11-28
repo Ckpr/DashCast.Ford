@@ -1,19 +1,11 @@
 import Foundation
 
-/// CarPlay 媒体 HID 和 iAP2 播放状态，不以音频流存活代替真实播放状态。
+/// CarPlay iAP2 播放状态，不以音频流存活代替真实播放状态。
 public enum CarPlayMusicControl {
-    public static let hidID = "2a2a2a2c"
-    /// Consumer Control 数组报告，单字节取值直接对应 Consumer Usage。
-    public static let descriptor = Data([0x05,0x0c,0x09,0x01,0xa1,0x01,
-        0x15,0x00,0x26,0xff,0x00,0x19,0x00,0x2a,0xff,0x00,
-        0x75,0x08,0x95,0x01,0x81,0x00,0xc0])
-
-    public enum Action: UInt8 { case play = 0xb0, pause = 0xb1, toggle = 0xcd }
     public enum Playback: UInt8 {
         case stopped = 0, playing = 1, paused = 2, seekingForward = 3, seekingBackward = 4
         public var isPlaying: Bool { self == .playing || self == .seekingForward || self == .seekingBackward }
         public var title: String { isPlaying ? "正在播放" : self == .paused ? "已暂停" : "已停止" }
-        public var nextAction: Action { isPlaying ? .pause : .play }
     }
 
     public static func subscription() throws -> IAP2Message {

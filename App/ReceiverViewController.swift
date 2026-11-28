@@ -14,9 +14,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private let dashboard = CarPlayDashboardView()
     private let backgroundExperiment = CarPlayBackgroundExperiment()
     private let silentKeepAlive = SilentAudioKeepAlive()
-    private let localVolume = LocalMediaVolume()
-    private let mediaControlDiagnostics = MediaControlDiagnostics()
-    private let callObserver = InstrumentCallObserver()
     private var musicPlayback: CarPlayMusicControl.Playback?
     private var settings = InstrumentSettings.empty
     private var identity: AccessoryIdentity?
@@ -56,10 +53,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     override func viewDidLoad() {
         super.viewDidLoad(); attachInlineVideo(); wireControls(); wireSessions(); backgroundExperiment.stop()
-        mediaControlDiagnostics.start()
         do { settings = try InstrumentSettings.load() }
         catch { settings = InstrumentSettings.preferences(); log("无法读取已保存的 Wi-Fi 密码，请在设置中重新输入。") }
-        mediaControlDiagnostics.setTestEnabled(settings.mediaButtonTest)
         loadIdentityIfNeeded()
         refreshButtons()
         RuntimeDiagnostics.shared.record("应用启动 pid=\(ProcessInfo.processInfo.processIdentifier)，构建=\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "未知")")
@@ -145,28 +140,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         easyConn.onWeatherRequest = { [weak self] completion in
             guard let self else { completion(.failure(EasyConnWire.Failure.invalid("天气服务已释放"))); return }
             self.weatherService.fetch(cacheDuration: TimeInterval(self.settings.weatherCacheMinutes * 60), completion: completion)
-        }
-        easyConn.onButton = { [weak self] button in
-            guard let self else { return }
-            if InstrumentButtonLearning.shared.consume(button) {
-                self.log("按键学习窗口接收：code=\(button.code) type=\(button.type)；本次不执行 CarPlay 操作。")
-                return
-            }
-            let callContext = self.callObserver.context
-            let bindings = self.settings.buttonBindings
-            guard let action = bindings.action(for: button, callContext: callContext) else {
-                let callOnly = InstrumentButtonAction.allCases.contains { $0.isCallAction && bindings.event(for: $0) == button }
-                if callOnly {
-                    self.log("按键仅绑定通话功能，当前阶段不生效：code=\(button.code) type=\(button.type)，待接听=\(callContext.hasIncomingCall)，通话中=\(callContext.hasOngoingCall)")
-                } else {
-                    self.log("按键未学习，保留原始记录：code=\(button.code) type=\(button.type)")
-                }
-                return
-            }
-            guard self.running else { self.log("按键已匹配 \(action.title)，CarPlay 未开启，仅记录。"); return }
-            self.log("按键映射：code=\(button.code) type=\(button.type) → \(action.title)，待接听=\(callContext.hasIncomingCall)，通话中=\(callContext.hasOngoingCall)")
-            if [.volumeUp, .volumeDown, .mute].contains(action) { self.localVolume.perform(action); return }
-            self.receiver.navigate(action)
         }
         easyConn.onConnectionState = { [weak self] state in
             guard let self, !self.waitingForWiFi else { return }
@@ -355,7 +328,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func applySettings(_ value: InstrumentSettings) {
         let previous = settings; settings = value
-        mediaControlDiagnostics.setTestEnabled(value.mediaButtonTest)
         if (waitingForWiFi || discoveringInstrument) && (previous.host != value.host || previous.ssid != value.ssid || previous.password != value.password || previous.discoverInstrument != value.discoverInstrument) {
             cancelInstrumentConnection()
         }
@@ -561,7 +533,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         let age = lastVideoTime == 0 ? -1 : ProcessInfo.processInfo.systemUptime - lastVideoTime
         RuntimeDiagnostics.shared.record(String(format: "运行检查 app=%d PiP=%@ 挂起=%@ 收帧=%llu 视频年龄=%.1fs 热状态=%d",
             UIApplication.shared.applicationState.rawValue, String(pictureInPicture.isActive), String(pictureInPicture.isSuspended), videoCount, age,
-            ProcessInfo.processInfo.thermalState.rawValue) + " " + easyConn.healthSummary() + " " + PlaybackAudioSession.shared.diagnosticSummary() + " " + backgroundExperiment.diagnosticSummary + " " + silentKeepAlive.diagnosticSummary + " " + mediaControlDiagnostics.diagnosticSummary)
+            ProcessInfo.processInfo.thermalState.rawValue) + " " + easyConn.healthSummary() + " " + PlaybackAudioSession.shared.diagnosticSummary() + " " + backgroundExperiment.diagnosticSummary + " " + silentKeepAlive.diagnosticSummary)
     }
     @objc private func audioRouteChanged(_ note: Notification) {
         let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue ?? 0

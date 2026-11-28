@@ -28,15 +28,7 @@ enum CarPlayInfo {
             "model": "TDSCarKit1,1", "manufacturer": "TDS Car Kit", "deviceID": config.deviceID,
             "bluetoothIDs": [config.deviceID], "name": config.name, "rightHandDrive": config.rightHandDrive,
             "keepAliveLowPower": false, "keepAliveSendStatsAsBody": false, "modes": modes,
-            "displays": [display], "hidDevices": [hid, ["hidProductID": 1, "hidVendorID": 2, "hidCountryCode": 0,
-                "uuid": CarPlayMusicControl.hidID, "name": "MotoCar Music", "displayUUID": displayID,
-                "hidDescriptor": CarPlayMusicControl.descriptor],
-                ["hidProductID": 1, "hidVendorID": 2, "hidCountryCode": 0,
-                 "uuid": CarPlayNavigationControl.hidID, "name": "MotoCar Navigation", "displayUUID": displayID,
-                 "hidDescriptor": CarPlayNavigationControl.descriptor],
-                ["hidProductID": 1, "hidVendorID": 2, "hidCountryCode": 0,
-                 "uuid": CarPlayButtonControl.phoneHID, "name": "MotoCar Phone", "displayUUID": displayID,
-                 "hidDescriptor": CarPlayButtonControl.phoneDescriptor]]]
+            "displays": [display], "hidDevices": [hid]]
         info["oemIconVisible"] = true
         info["oemIconLabel"] = "仪表投屏"
         let icons: [[String: Any]] = [60, 120, 180].compactMap { size in

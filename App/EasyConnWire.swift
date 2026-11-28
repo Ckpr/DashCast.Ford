@@ -65,7 +65,7 @@ enum EasyConnWire {
             let nested = Packet(command: subcommand, body: Data(packet.body.dropFirst(16)))
             if subcommand == 0x10350, response == 0 {
                 let observation = observeBusiness(nested)
-                return BusinessObservation(message: "扩展协议采集 \(head) \(header)；\(observation.message)；扩展按键仅诊断，尚未接入学习。", reply: reply)
+                return BusinessObservation(message: "扩展协议采集 \(head) \(header)；\(observation.message)；忽略扩展按键操作。", reply: reply)
             }
             return BusinessObservation(message: "扩展协议采集 \(head) \(header)；仅记录头字段，不执行、不输出载荷。", reply: reply)
         }
@@ -102,7 +102,7 @@ enum EasyConnWire {
             default: action = "未知操作"
             }
             let code = String(format: "0x%08X", UInt32(bitPattern: fields.code))
-            return BusinessObservation(message: "按键采集 \(head) code=\(fields.code)(\(code)，SDK:\(name)) type=\(fields.type)(SDK:\(action))；原始事件已记录。", reply: reply)
+            return BusinessObservation(message: "按键采集 \(head) code=\(fields.code)(\(code)，SDK:\(name)) type=\(fields.type)(SDK:\(action))；忽略操作，仅作协议应答。", reply: 0x10351)
         }
         if packet.command == 0x40010 {
             guard packet.body.count == 10 else {
@@ -120,11 +120,6 @@ enum EasyConnWire {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let code = jsonInteger(json["code"]), let type = jsonInteger(json["type"]) else { return nil }
         return (code, type)
-    }
-    /// 学习仅接受明确的标准短按/长按，不把双击或未知屏幕事件猜作按键。
-    static func buttonEvent(_ packet: Packet) -> InstrumentButtonEvent? {
-        guard packet.command == 0x10350, let fields = buttonFields(packet.body) else { return nil }
-        return InstrumentButtonEvent(code: fields.code, type: fields.type)
     }
     private static func jsonInteger(_ value: Any?) -> Int32? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),

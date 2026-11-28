@@ -13,10 +13,6 @@ xcrun swiftc -swift-version 5 -parse-as-library \
   "$project_root/Tools/MediaTCPSmoke.swift" -o "$work_dir/event-tcp-test"
 "$work_dir/event-tcp-test"
 xcrun swiftc -swift-version 5 -parse-as-library \
-  "$project_root/Sources/TDSCarKitCore/InstrumentButtonBindings.swift" "$project_root/App/InstrumentButtonLearning.swift" \
-  "$project_root/Tools/InstrumentButtonLearningSmoke.swift" -o "$work_dir/button-learning-test"
-"$work_dir/button-learning-test"
-xcrun swiftc -swift-version 5 -parse-as-library \
   "$project_root/App/InstrumentWiFiWaiter.swift" "$project_root/Tools/InstrumentWiFiWaiterSmoke.swift" \
   -o "$work_dir/wifi-wait-test"
 "$work_dir/wifi-wait-test"
@@ -26,7 +22,7 @@ xcrun swiftc -swift-version 5 -parse-as-library \
   -o "$work_dir/identity-store-test"
 "$work_dir/identity-store-test"
 xcrun swiftc -swift-version 5 -parse-as-library \
-  "$project_root/Sources/TDSCarKitCore/InstrumentButtonBindings.swift" "$project_root/App/EasyConnWire.swift" \
+  "$project_root/App/EasyConnWire.swift" \
   "$project_root/App/InstrumentDiscovery.swift" "$project_root/Tools/InstrumentDiscoverySmoke.swift" \
   -o "$work_dir/instrument-discovery-test"
 "$work_dir/instrument-discovery-test"

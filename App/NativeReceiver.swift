@@ -19,7 +19,6 @@ final class NativeReceiver {
     var onVideo: ((Data) -> Void)?
     var onFailure: ((String) -> Void)?
     var onVehicleUIRequested: (() -> Void)?
-    var onMediaControlReady: ((Bool) -> Void)?
 
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, advertise: Bool = true) {
         queue.async { [weak self] in
@@ -128,22 +127,6 @@ final class NativeReceiver {
             self?.sessions.values.first(where: { $0.media != nil })?.media?.requestKeyframe()
         }
     }
-    func music(_ action: CarPlayMusicControl.Action, completion: @escaping (Bool) -> Void) {
-        queue.async { [weak self] in
-            guard let media = self?.sessions.values.first(where: { $0.media != nil })?.media else {
-                DispatchQueue.main.async { completion(false) }; return
-            }
-            media.music(action) { success in DispatchQueue.main.async { completion(success) } }
-        }
-    }
-    func navigate(_ action: InstrumentButtonAction) {
-        queue.async { [weak self] in
-            guard let self, let media = self.sessions.values.first(where: { $0.media != nil })?.media else {
-                DispatchQueue.main.async { [weak self] in self?.onLog?("CarPlay 按键未发送：事件通道尚未建立。") }; return
-            }
-            media.navigate(action)
-        }
-    }
     private func stopOnQueue() {
         lastFeedbackLogTime = 0
         DispatchQueue.main.async { [weak self] in self?.discoveryService?.stop(); self?.discoveryService = nil }
@@ -220,9 +203,6 @@ final class NativeReceiver {
             if state.media == nil {
                 let media = CarPlayMediaSession(queue: queue, secret: secret, peerAddress: state.peerAddress, audioEnabled: configuration.audioEnabled, squareCarPlay: configuration.squareCarPlay)
                 media.onLog = { [weak self] in self?.log($0) }
-                media.onMediaControlReady = { [weak self] ready in
-                    DispatchQueue.main.async { [weak self] in self?.onMediaControlReady?(ready) }
-                }
                 media.onVehicleUIRequested = { [weak self] in
                     DispatchQueue.main.async { [weak self] in self?.onVehicleUIRequested?() }
                 }
