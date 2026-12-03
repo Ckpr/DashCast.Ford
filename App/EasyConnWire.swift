@@ -31,8 +31,9 @@ enum EasyConnWire {
 
     /// [PATCH] 宽松触摸解析（蒙迪欧车机触控回传修复）：
     /// 原实现有三道硬门槛——cmd 必须恰好 0x40010、body 必须恰好 10 字节、
-    /// keyCode 与 slot 必须为 0——蒙迪欧亿连车机发来的触控包格式略有差异即被整包丢弃。
-    /// 本补丁：接受触控相关 cmd 族、body >= 10 字节、任意 slot/keyCode，
+    /// slot 必须为 0——蒙迪欧亿连车机发来的触控包格式略有差异即被整包丢弃。
+    /// 本补丁：接受触控相关 cmd 族、body >= 10 字节、任意 slot；
+    /// 但保留 keyCode == 0 的过滤（keyCode != 0 是物理按键，不能当屏幕坐标注入）。
     /// 并对无法识别的包输出原始十六进制，便于实车抓包定位真实格式。
     static func touchEvent(from packet: Packet) -> TouchEvent? {
         // [PATCH] 放宽 cmd：0x40010 为标准屏幕事件，0x40011/0x40012 为常见变体。
@@ -44,8 +45,9 @@ enum EasyConnWire {
         let y = Int(integer(packet.body, 4, 2))
         let slot = Int(integer(packet.body, 6, 2))
         let keyCode = Int(integer(packet.body, 8, 2))
-        // [PATCH] 去掉 keyCode==0 && slot==0 的硬限制；多指/带按键码事件同样允许解析。
-        // 坐标合法性兜底，避免把按键事件误当成触控注入。
+        // [PATCH] 保留 keyCode==0 过滤：keyCode!=0 表示物理按键（返回/音量等），
+        // 若当坐标注入会变成乱点屏幕。只放宽 slot，允许多指副触点。
+        guard keyCode == 0 else { return nil }
         guard x >= 0, x <= 8192, y >= 0, y <= 8192 else { return nil }
         let phase: TouchEvent.Phase
         switch eventType & 0xFF {
@@ -179,7 +181,7 @@ enum EasyConnWire {
             let values = stride(from: 0, to: 10, by: 2).map { integer(packet.body, $0, 2) }
             if let touch = touchEvent(from: packet) {
                 let phase = touch.phase == .down ? "按下" : touch.phase == .move ? "移动" : "抬起"
-                return BusinessObservation(message: "屏幕/按键采集 \(head) 解析为触控 \(phase) x=\(touch.x) y=\(touch.y) slot=\(touch.slot)；[PATCH] 已尝试转发，hex=\(hexPrefix(packet.body))。", reply: reply)
+                return BusinessObservation(message: "屏幕/按键采集 \(head) eventType=\(values[0]) x=\(values[1]) y=\(values[2]) slot=\(values[3]) keyCode=\(values[4])；解析为触控 \(phase)（x=\(touch.x),y=\(touch.y)）[PATCH] 已尝试转发，hex=\(hexPrefix(packet.body))。", reply: reply)
             }
             return BusinessObservation(message: "屏幕/按键采集 \(head) eventType=\(values[0]) x=\(values[1]) y=\(values[2]) slot=\(values[3]) keyCode=\(values[4])；未通过宽松解析，hex=\(hexPrefix(packet.body))。", reply: reply)
         }
