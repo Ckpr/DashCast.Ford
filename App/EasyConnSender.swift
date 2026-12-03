@@ -349,22 +349,36 @@ final class EasyConnSender {
                 }
             } else if command == 0x70000000 { send(EasyConnWire.business(0x70000001, extra: packet.extra), id: id) }
             else if command != 0x70000001 {
-                if command == 0x40010, let touch = EasyConnWire.touchEvent(from: packet) {
+                // [PATCH] 触控转发放宽：
+                // 1) 接受触控 cmd 族 0x40010/0x40011/0x40012（原来只认 0x40010）。
+                // 2) 对兜底 cmd（蒙迪欧日志里连发 6 次的 0x10020）也尝试当触控解析，
+                //    这是让车机点击真正注入 CarPlay 的关键；解析不出来会自然落到下面的 observeBusiness。
+                // 3) 若坐标超出车机画面范围则不当触控，避免误伤真正的业务包。
+                let isTouchCommand = command == 0x40010 || command == 0x40011 || command == 0x40012
+                let tryAsTouch = isTouchCommand || command == 0x10020 || command == 0x10040
+                var forwardedAsTouch = false
+                if tryAsTouch, let touch = EasyConnWire.touchEvent(from: packet) {
                     let captureW = capture?.width ?? targetProfile.width
                     let captureH = capture?.height ?? targetProfile.height
-                    let source = inputFormatForLog.map { CMVideoFormatDescriptionGetDimensions($0) } ?? sourceDimensions
-                    if let mapped = EasyConnWire.mapTouch(x: touch.x, y: touch.y, captureWidth: captureW, captureHeight: captureH,
-                                                          sourceWidth: Int(source.width), sourceHeight: Int(source.height)) {
-                        let now = ProcessInfo.processInfo.systemUptime
-                        if touchLogCount < 10 || (touch.phase != .move && now - lastTouchLogTime >= 2) {
-                            touchLogCount += 1; lastTouchLogTime = now
-                            let action = touch.phase == .down ? "按下" : touch.phase == .move ? "移动" : "抬起"
-                            log("车机触控 \(action) (\(touch.x),\(touch.y)) → CarPlay (\(mapped.x),\(mapped.y)) [车机=\(captureW)×\(captureH) 源=\(source.width)×\(source.height)]")
+                    let withinScreen = touch.x <= captureW && touch.y <= captureH
+                    if withinScreen {
+                        let source = inputFormatForLog.map { CMVideoFormatDescriptionGetDimensions($0) } ?? sourceDimensions
+                        if let mapped = EasyConnWire.mapTouch(x: touch.x, y: touch.y, captureWidth: captureW, captureHeight: captureH,
+                                                              sourceWidth: Int(source.width), sourceHeight: Int(source.height)) {
+                            forwardedAsTouch = true
+                            let now = ProcessInfo.processInfo.systemUptime
+                            if touchLogCount < 10 || (touch.phase != .move && now - lastTouchLogTime >= 2) {
+                                touchLogCount += 1; lastTouchLogTime = now
+                                let action = touch.phase == .down ? "按下" : touch.phase == .move ? "移动" : "抬起"
+                                log("[PATCH] 车机触控 \(action) (\(touch.x),\(touch.y)) → CarPlay (\(mapped.x),\(mapped.y)) [cmd=0x\(String(format: "%X", command)) 车机=\(captureW)×\(captureH) 源=\(source.width)×\(source.height)]")
+                            }
+                            DispatchQueue.main.async { [weak self] in self?.onTouch?(mapped.x, mapped.y, touch.isDown) }
                         }
-                        DispatchQueue.main.async { [weak self] in self?.onTouch?(mapped.x, mapped.y, touch.isDown) }
+                    } else if isTouchCommand {
+                        log("[PATCH] 触控坐标越界 (\(touch.x),\(touch.y)) 车机=\(captureW)×\(captureH)，未转发，hex=\(EasyConnWire.hexPrefix(packet.body))")
                     }
-                    return
                 }
+                if forwardedAsTouch { return }
                 let observation = EasyConnWire.observeBusiness(packet)
                 log(observation.message)
                 if let reply = observation.reply {

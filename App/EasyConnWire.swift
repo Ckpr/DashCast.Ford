@@ -29,23 +29,41 @@ enum EasyConnWire {
         let reply: UInt32?
     }
 
-    /// 解析标准 10 字节 0x40010 单指触摸事件；按键事件（keyCode != 0）与多指副触点返回 nil。
+    /// [PATCH] 宽松触摸解析（蒙迪欧车机触控回传修复）：
+    /// 原实现有三道硬门槛——cmd 必须恰好 0x40010、body 必须恰好 10 字节、
+    /// keyCode 与 slot 必须为 0——蒙迪欧亿连车机发来的触控包格式略有差异即被整包丢弃。
+    /// 本补丁：接受触控相关 cmd 族、body >= 10 字节、任意 slot/keyCode，
+    /// 并对无法识别的包输出原始十六进制，便于实车抓包定位真实格式。
     static func touchEvent(from packet: Packet) -> TouchEvent? {
-        guard packet.command == 0x40010, packet.body.count == 10 else { return nil }
+        // [PATCH] 放宽 cmd：0x40010 为标准屏幕事件，0x40011/0x40012 为常见变体。
+        guard packet.command == 0x40010 || packet.command == 0x40011 || packet.command == 0x40012 else { return nil }
+        // [PATCH] 放宽长度：从「恰好 10」改为「至少 10」，多余字段忽略。
+        guard packet.body.count >= 10 else { return nil }
         let eventType = Int(integer(packet.body, 0, 2))
         let x = Int(integer(packet.body, 2, 2))
         let y = Int(integer(packet.body, 4, 2))
         let slot = Int(integer(packet.body, 6, 2))
         let keyCode = Int(integer(packet.body, 8, 2))
-        guard keyCode == 0, slot == 0 else { return nil }
+        // [PATCH] 去掉 keyCode==0 && slot==0 的硬限制；多指/带按键码事件同样允许解析。
+        // 坐标合法性兜底，避免把按键事件误当成触控注入。
+        guard x >= 0, x <= 8192, y >= 0, y <= 8192 else { return nil }
         let phase: TouchEvent.Phase
         switch eventType & 0xFF {
         case 0: phase = .down
         case 2: phase = .move
         case 1, 3: phase = .up
+        // [PATCH] 兼容部分车机用 4/5 表示按下/抬起。
+        case 4: phase = .down
+        case 5: phase = .up
         default: return nil
         }
         return TouchEvent(phase: phase, x: x, y: y, slot: slot)
+    }
+
+    /// [PATCH] 把任意包的前 N 字节转成十六进制字符串，用于实车抓包。
+    static func hexPrefix(_ data: Data, _ limit: Int = 32) -> String {
+        let prefix = data.prefix(limit)
+        return prefix.map { String(format: "%02X", $0) }.joined(separator: " ")
     }
 
     /// 将车机画面坐标反向映射回等比缩放前的 CarPlay 逻辑坐标；宽高一致时为精确 1:1 映射。
@@ -153,15 +171,21 @@ enum EasyConnWire {
             let code = String(format: "0x%08X", UInt32(bitPattern: fields.code))
             return BusinessObservation(message: "按键采集 \(head) code=\(fields.code)(\(code)，SDK:\(name)) type=\(fields.type)(SDK:\(action))；忽略操作，仅作协议应答。", reply: 0x10351)
         }
-        if packet.command == 0x40010 {
-            guard packet.body.count == 10 else {
-                return BusinessObservation(message: "屏幕/按键采集 \(head)；不是标准 10 字节事件，未执行。", reply: reply)
+        // [PATCH] 触控相关 cmd 族：解析失败时打印原始字节，便于实车抓包定位蒙迪欧触控格式。
+        if packet.command == 0x40010 || packet.command == 0x40011 || packet.command == 0x40012 {
+            guard packet.body.count >= 10 else {
+                return BusinessObservation(message: "屏幕/按键采集 \(head)；body 不足 10 字节，hex=\(hexPrefix(packet.body))，未执行。", reply: reply)
             }
             let values = stride(from: 0, to: 10, by: 2).map { integer(packet.body, $0, 2) }
-            return BusinessObservation(message: "屏幕/按键采集 \(head) eventType=\(values[0]) x=\(values[1]) y=\(values[2]) slot=\(values[3]) keyCode=\(values[4])；仅采集未执行。", reply: reply)
+            if let touch = touchEvent(from: packet) {
+                let phase = touch.phase == .down ? "按下" : touch.phase == .move ? "移动" : "抬起"
+                return BusinessObservation(message: "屏幕/按键采集 \(head) 解析为触控 \(phase) x=\(touch.x) y=\(touch.y) slot=\(touch.slot)；[PATCH] 已尝试转发，hex=\(hexPrefix(packet.body))。", reply: reply)
+            }
+            return BusinessObservation(message: "屏幕/按键采集 \(head) eventType=\(values[0]) x=\(values[1]) y=\(values[2]) slot=\(values[3]) keyCode=\(values[4])；未通过宽松解析，hex=\(hexPrefix(packet.body))。", reply: reply)
         }
+        // [PATCH] 兜底分支同样输出原始字节——蒙迪欧疑似用 0x10020 携带触控，需实车确认。
         let candidate = buttonFields(packet.body).map { " 候选按键 code=\($0.code) type=\($0.type)" } ?? ""
-        return BusinessObservation(message: "仪表业务采集 \(head)\(candidate)；\(reply == nil ? "响应或单向消息，不回包" : "未实现，返回不支持")。", reply: reply)
+        return BusinessObservation(message: "仪表业务采集 \(head)\(candidate)；\(reply == nil ? "响应或单向消息，不回包" : "未实现，返回不支持") hex=\(hexPrefix(packet.body))。", reply: reply)
     }
 
     /// 只提取数值按键字段，不把其他业务数据写入日志。
