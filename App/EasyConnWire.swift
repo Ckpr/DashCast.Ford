@@ -62,6 +62,32 @@ enum EasyConnWire {
         return TouchEvent(phase: phase, x: x, y: y, slot: slot)
     }
 
+    /// [PATCH-v3] 解析蒙迪欧车机在控制通道 10921 用 cmd=0x0020 发来的触控包。
+    /// 真实格式（18 字节，小端序，来自 2026-12-04 实车日志）：
+    ///   byte[0-1] 事件类型：1=抬起 2=按下 3=移动
+    ///   byte[2-3] X 坐标   byte[4-5] Y 坐标
+    ///   byte[6-7] 触点序号  byte[8-9] 压力/保留（恒非 0，不能当 keyCode 过滤）
+    ///   byte[10-11] 时间戳  byte[12-13] 触点数  byte[14-17] 保留
+    /// 与标准 0x40010（10 字节、keyCode==0）不同，必须单独解析，不能用 touchEvent(from:)。
+    static func controlTouchEvent(from packet: Packet) -> TouchEvent? {
+        guard packet.command == 0x20 else { return nil }
+        guard packet.body.count >= 6 else { return nil }
+        let eventType = Int(integer(packet.body, 0, 2))
+        let x = Int(integer(packet.body, 2, 2))
+        let y = Int(integer(packet.body, 4, 2))
+        let slot = packet.body.count >= 8 ? Int(integer(packet.body, 6, 2)) : 0
+        // 坐标合法性兜底：车机画面约 1908×672，留一点余量到 4096，挡住偶发的 65514 异常值。
+        guard x >= 0, x <= 4096, y >= 0, y <= 4096 else { return nil }
+        let phase: TouchEvent.Phase
+        switch eventType {
+        case 2: phase = .down
+        case 3: phase = .move
+        case 1: phase = .up
+        default: return nil
+        }
+        return TouchEvent(phase: phase, x: x, y: y, slot: slot)
+    }
+
     /// [PATCH] 把任意包的前 N 字节转成十六进制字符串，用于实车抓包。
     static func hexPrefix(_ data: Data, _ limit: Int = 32) -> String {
         let prefix = data.prefix(limit)
