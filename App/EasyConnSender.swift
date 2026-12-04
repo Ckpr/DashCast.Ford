@@ -441,23 +441,30 @@ final class EasyConnSender {
                 // 注意：phase 0/1/2 的握手阶段仍走下面的 throw，保持协议安全与原有测试不变。
                 let detail = String(format: "cmd=0x%04X bytes=%d phase=%d expected=%@", command, packet.body.count, channel.phase, expectedControlCommand(channel.phase))
                 log("[PATCH-v2] 投屏中收到未知控制命令，已忽略未断开：\(detail) hex=\(EasyConnWire.hexPrefix(packet.body))")
-                // 尝试把 0x0020 的 body 当触控解析并转发（cmd 不匹配，需构造伪包使用标准触控 cmd）。
-                if command == 0x20 || command == 0x40010 || command == 0x40011 || command == 0x40012 {
-                    let probe = EasyConnWire.Packet(command: 0x40010, body: packet.body)
-                    if let touch = EasyConnWire.touchEvent(from: probe) {
-                        let captureW = capture?.width ?? targetProfile.width
-                        let captureH = capture?.height ?? targetProfile.height
-                        if touch.x <= captureW && touch.y <= captureH {
-                            let source = inputFormatForLog.map { CMVideoFormatDescriptionGetDimensions($0) } ?? sourceDimensions
-                            if let mapped = EasyConnWire.mapTouch(x: touch.x, y: touch.y, captureWidth: captureW, captureHeight: captureH,
-                                                                  sourceWidth: Int(source.width), sourceHeight: Int(source.height)) {
-                                let action = touch.phase == .down ? "按下" : touch.phase == .move ? "移动" : "抬起"
-                                log("[PATCH-v2] 控制通道触控 \(action) (\(touch.x),\(touch.y)) → CarPlay (\(mapped.x),\(mapped.y))")
-                                DispatchQueue.main.async { [weak self] in self?.onTouch?(mapped.x, mapped.y, touch.isDown) }
-                            }
-                        } else {
-                            log("[PATCH-v2] 控制通道触控坐标越界 (\(touch.x),\(touch.y)) 车机=\(captureW)×\(captureH)，未转发")
+                // [PATCH-v3] 0x0020 是蒙迪欧车机专属的 18 字节触控格式（事件类型/坐标含义与标准 0x40010 不同），
+                // 必须用专用解析器 controlTouchEvent，不能构造伪包套 touchEvent（那样会撞 keyCode==0 过滤而全丢）。
+                let touch: EasyConnWire.TouchEvent?
+                if command == 0x20 {
+                    touch = EasyConnWire.controlTouchEvent(from: packet)
+                } else if command == 0x40010 || command == 0x40011 || command == 0x40012 {
+                    touch = EasyConnWire.touchEvent(from: packet)
+                } else {
+                    touch = nil
+                }
+                if let touch = touch {
+                    let captureW = capture?.width ?? targetProfile.width
+                    let captureH = capture?.height ?? targetProfile.height
+                    if touch.x <= captureW && touch.y <= captureH {
+                        let source = inputFormatForLog.map { CMVideoFormatDescriptionGetDimensions($0) } ?? sourceDimensions
+                        if let mapped = EasyConnWire.mapTouch(x: touch.x, y: touch.y, captureWidth: captureW, captureHeight: captureH,
+                                                              sourceWidth: Int(source.width), sourceHeight: Int(source.height)) {
+                            // [PATCH-v3] 非移动事件每次都打日志（按下/抬起），移动事件节流，便于确认点屏幕是否命中。
+                            let action = touch.phase == .down ? "按下" : touch.phase == .move ? "移动" : "抬起"
+                            log("[PATCH-v3] 车机触控 \(action) (\(touch.x),\(touch.y)) → CarPlay (\(mapped.x),\(mapped.y)) [车机=\(captureW)×\(captureH) 源=\(source.width)×\(source.height)]")
+                            DispatchQueue.main.async { [weak self] in self?.onTouch?(mapped.x, mapped.y, touch.isDown) }
                         }
+                    } else {
+                        log("[PATCH-v3] 车机触控坐标越界 (\(touch.x),\(touch.y)) 车机=\(captureW)×\(captureH)，未转发")
                     }
                 }
             } else {
