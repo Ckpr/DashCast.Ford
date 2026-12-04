@@ -41,14 +41,20 @@ struct ReceiverConfiguration {
         }
         return result
     }
-    /// [HOTSPOT-FIX] 本机 CarPlay 会话的可回连地址。
-    /// iOS 的 CarPlay 系统进程只会回连"本机 WiFi 客户端(en0)地址"或"回环地址"；
-    /// 个人热点的 bridge 网关(172.20.10.x)与蜂窝地址(pdp_ip0)都无法被回连，
-    /// 一旦声明这些地址就会出现"session requested 后 45 秒超时、无 incoming control connection"。
-    /// 策略：优先 en0（历史验证可成功，如 192.168.43.71），拿不到则用 127.0.0.1。
-    static func carPlaySessionAddress() -> (address: String, needsWiFiAssociation: Bool) {
-        if let en0 = localIPv4Address(on: "en0") { return (en0, true) }
-        return ("127.0.0.1", false)
+    /// [HOTSPOT-FIX-v5] 本机 CarPlay 会话的可回连地址。
+    /// 真机日志证据：iOS CarPlay daemon 只回连"本机 WiFi 客户端(en0)地址"——
+    ///   en0 192.168.100.52 / 192.168.43.71 → 50ms 内 incoming control connection（成功）
+    ///   bridge 172.20.10.1 / cellular 10.134.6.40 / loopback 127.0.0.1 → 无回连，45s 超时
+    /// v4 单独验证了"127.0.0.1 + 省略 WiFi 组"失败；但"bridge + 省略 WiFi 组"这一组合
+    /// 尚未单独验证（10-16 日志中 bridge 携带了 WiFi 组）。v5 加入该组合作为手机开热点场景的尝试。
+    /// 返回 (地址, 是否携带 WiFi 关联组, 场景说明)。
+    static func carPlaySessionAddress() -> (address: String, needsWiFiAssociation: Bool, scenario: String) {
+        // 档 1：手机连着任意 WiFi（车机热点或路由器）——历史唯一验证成功的路径。
+        if let en0 = localIPv4Address(on: "en0") { return (en0, true, "en0 WiFi 客户端地址，携带 WiFi 关联组") }
+        // 档 2：手机开个人热点、车机连手机——bridge 地址 + 省略 WiFi 组（v5 新验证组合）。
+        if let bridge = personalHotspotAddress() { return (bridge, false, "个人热点 bridge 地址，省略 WiFi 关联组（手机开热点场景）") }
+        // 档 3：完全无 WiFi 网络——回环地址兜底（v4 已验证 iOS 不回连，仅保留避免崩溃）。
+        return ("127.0.0.1", false, "本机回环地址，省略 WiFi 关联组（无 Wi-Fi 兜底）")
     }
     /// 仅返回指定接口的 IPv4，排除 loopback/link-local；不读取 bridge 或 cellular 地址。
     private static func localIPv4Address(on interface: String) -> String? {

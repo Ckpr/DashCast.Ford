@@ -391,8 +391,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         let value = settings
         guard !value.ssid.isEmpty, value.passwordIsKnown else { throw ConfigurationError("请先在设置中保存 Wi-Fi 名称和密码。") }
-        // [HOTSPOT-FIX] 使用可被 iOS CarPlay 回连的稳定地址：优先 en0，其次回环地址。
-        // 不再使用个人热点的 bridge 网关(172.20.10.x)——它会导致 session requested 后永不回连。
+        // [HOTSPOT-FIX-v5] 地址优先级：en0（已验证）→ bridge + 省略 WiFi 组（待验证）→ 127.0.0.1 兜底。
         let session = ReceiverConfiguration.carPlaySessionAddress()
         let address = session.address
         let network = try value.sharedWiFiConfiguration()
@@ -407,7 +406,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         config.height = targetSize.height
         try config.validate()
         logAudioRoute("CarPlay 启动")
-        log("[HOTSPOT-FIX] CarPlay 会话地址=\(address)（\(session.needsWiFiAssociation ? "en0 客户端地址，携带 WiFi 关联组" : "本机回环地址，省略 WiFi 关联组，适用于手机开热点/无 Wi-Fi")）；控制端口=\(config.port)。")
+        log("[HOTSPOT-FIX-v5] CarPlay 会话地址=\(address)（\(session.scenario)）；控制端口=\(config.port)。")
         log("CarPlay 与仪表共用设置中的网络配置，信道=\(network.channel)；手机需连接该 Wi-Fi，不自动读取或覆盖当前 SSID。")
         log("CarPlay 配置的控制端口：\(config.port)；实际监听端口以监听就绪日志为准。")
         log("请求 CarPlay 分辨率：\(value.resolutionSummary)（\(targetSize.width)×\(targetSize.height)）；实际视频尺寸以收到的码流为准。")
