@@ -433,6 +433,33 @@ final class EasyConnSender {
             } else if command == 112, channel.phase == 2 {
                 started = true; channel.phase = 3; send(EasyConnWire.control(113), id: id)
                 status("已协商，等待仪表拉取真实 CarPlay 视频…")
+            } else if channel.phase >= 3 {
+                // [PATCH-v2] 蒙迪欧车机在投屏中点屏幕时，会在 10921 控制通道发 cmd=0x0020（18 字节）
+                // 等控制命令。原实现在 phase=3 把所有未知命令都 throw，直接断开整个亿连会话和 CarPlay，
+                // 表现就是「点一下屏幕就退出」。这里改为：协商完成后不再因未知控制命令断开，
+                // 而是记录原始字节（hex）便于抓包，并尝试当触控转发。
+                // 注意：phase 0/1/2 的握手阶段仍走下面的 throw，保持协议安全与原有测试不变。
+                let detail = String(format: "cmd=0x%04X bytes=%d phase=%d expected=%@", command, packet.body.count, channel.phase, expectedControlCommand(channel.phase))
+                log("[PATCH-v2] 投屏中收到未知控制命令，已忽略未断开：\(detail) hex=\(EasyConnWire.hexPrefix(packet.body))")
+                // 尝试把 0x0020 的 body 当触控解析并转发（cmd 不匹配，需构造伪包使用标准触控 cmd）。
+                if command == 0x20 || command == 0x40010 || command == 0x40011 || command == 0x40012 {
+                    let probe = EasyConnWire.Packet(command: 0x40010, body: packet.body)
+                    if let touch = EasyConnWire.touchEvent(from: probe) {
+                        let captureW = capture?.width ?? targetProfile.width
+                        let captureH = capture?.height ?? targetProfile.height
+                        if touch.x <= captureW && touch.y <= captureH {
+                            let source = inputFormatForLog.map { CMVideoFormatDescriptionGetDimensions($0) } ?? sourceDimensions
+                            if let mapped = EasyConnWire.mapTouch(x: touch.x, y: touch.y, captureWidth: captureW, captureHeight: captureH,
+                                                                  sourceWidth: Int(source.width), sourceHeight: Int(source.height)) {
+                                let action = touch.phase == .down ? "按下" : touch.phase == .move ? "移动" : "抬起"
+                                log("[PATCH-v2] 控制通道触控 \(action) (\(touch.x),\(touch.y)) → CarPlay (\(mapped.x),\(mapped.y))")
+                                DispatchQueue.main.async { [weak self] in self?.onTouch?(mapped.x, mapped.y, touch.isDown) }
+                            }
+                        } else {
+                            log("[PATCH-v2] 控制通道触控坐标越界 (\(touch.x),\(touch.y)) 车机=\(captureW)×\(captureH)，未转发")
+                        }
+                    }
+                }
             } else {
                 let detail = String(format: "cmd=0x%04X bytes=%d phase=%d expected=%@", command, packet.body.count, channel.phase, expectedControlCommand(channel.phase))
                 throw EasyConnWire.Failure.invalid("控制命令或配置顺序不支持：" + detail)
