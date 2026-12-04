@@ -36,6 +36,10 @@ enum PlaceholderVideoFrame {
             guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height,
                 bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue) else { throw Failure.unavailable }
+            // [ROTATE-FIX] CVPixelBuffer 内存首行是图像顶部，CGContext 默认原点在左下角；
+            // 直接 draw 会导致画面上下颠倒（表现为旋转 180°）。先翻转坐标系再绘制。
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: 1, y: -1)
             context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
         }
         let result = ResultBox()

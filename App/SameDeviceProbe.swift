@@ -68,9 +68,16 @@ final class SameDeviceProbe {
         stage("CarPlay control connected; negotiating session")
     }
     private func requestSession(_ configuration: ReceiverConfiguration) throws {
-        let wifi = try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)
+        // [HOTSPOT-FIX] 手机开个人热点时 iOS 是 AP 而非 STA，无法关联设置里的车机热点 SSID；
+        // 携带 WiFi group 会让 CarPlay daemon 卡在关联阶段、始终不回连 address:port。
+        // 该模式下省略 WiFi group，只声明本机地址，让系统直接回连本机监听。
+        let wifi: AccessoryMessages.WiFi? = configuration.skipWiFiAssociation ? nil
+            : try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)
         try send(AccessoryMessages.startSession(address: configuration.address, port: configuration.port,
             deviceID: configuration.deviceID, wifi: wifi))
+        if configuration.skipWiFiAssociation {
+            onLog?("个人热点模式：会话请求省略 WiFi 关联组，仅声明本机地址 \(configuration.address):\(configuration.port)")
+        }
     }
     private func stage(_ message: String) { onLog?(message); onStage?(message) }
     private func finish(_ message: String) { onLog?(message); stop(); onFinished?(message) }
