@@ -13,6 +13,8 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     private var lastFailure = -Double.infinity
     private var recoveries = 0
     private var playedBefore = false
+    // [LOCK-FIX-v6] 中断看门狗：中断后周期强制恢复静音播放，防止永久卡在暂停态。
+    private var interruptRecovery: Timer?
     var onLog: ((String) -> Void)?
 
     var diagnosticSummary: String {
@@ -44,6 +46,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
         let wasRequested = requested
         requested = false; interrupted = false
         timer?.invalidate(); timer = nil
+        interruptRecovery?.invalidate(); interruptRecovery = nil
         observers.forEach { NotificationCenter.default.removeObserver($0) }; observers = []
         player?.stop(); player?.delegate = nil; player = nil
         if acquired {
@@ -95,14 +98,36 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
         if type == .began {
             interrupted = true; player?.pause()
             PlaybackAudioSession.shared.invalidate()
-            onLog?("静音播放被系统中断，暂停自动重试。")
+            onLog?("静音播放被系统中断，启动强制恢复看门狗。")
+            startInterruptRecovery()
         } else {
             let rawOptions = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.uintValue ?? 0
             let canResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
-            interrupted = !canResume
-            if canResume { resumeIfNeeded(reason: "系统允许中断恢复") }
-            else { onLog?("音频中断已结束但系统未允许恢复；静音播放保持暂停，可重新开关静音保活。") }
+            // [LOCK-FIX-v6] 无论系统是否给出 shouldResume，都清除中断标记并立即尝试恢复。
+            // 静音播放器音量为 0，且属于 playback 类别，恢复它不会打断电话/Siri，也不会干扰用户音乐。
+            interrupted = false
+            stopInterruptRecovery()
+            PlaybackAudioSession.shared.invalidate()
+            resumeIfNeeded(reason: canResume ? "系统允许中断恢复" : "中断结束强制恢复")
         }
+    }
+
+    /// [LOCK-FIX-v6] 某些场景（锁屏 + 蓝牙 HFP/Siri）系统只发 began、迟迟不发 ended，
+    /// 或发了 ended 但不给 shouldResume，旧逻辑会永久停在 interrupted=true 而不再播放，
+    /// 导致 iOS 认为 App 未在播放音频、收回后台资格并挂起网络 —— 这正是偶发掉线的根因。
+    /// 看门狗每 2 秒强制清标记并尝试恢复，直到播放器真正在播为止。
+    private func startInterruptRecovery() {
+        guard interruptRecovery == nil else { return }
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self, self.requested else { return }
+            self.interrupted = false
+            self.resumeIfNeeded(reason: "中断看门狗强制恢复")
+            if self.player?.isPlaying == true { self.stopInterruptRecovery() }
+        }
+        RunLoop.main.add(timer, forMode: .common); interruptRecovery = timer
+    }
+    private func stopInterruptRecovery() {
+        interruptRecovery?.invalidate(); interruptRecovery = nil
     }
     #endif
 
@@ -116,6 +141,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
 
     deinit {
         timer?.invalidate()
+        interruptRecovery?.invalidate()
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         player?.stop()
         if acquired { try? PlaybackAudioSession.shared.release(token) }

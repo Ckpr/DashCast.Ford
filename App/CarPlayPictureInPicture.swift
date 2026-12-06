@@ -95,6 +95,32 @@ final class CarPlayPictureInPicture: NSObject, AVPictureInPictureControllerDeleg
         return starting || isActive
     }
 
+    /// [LOCK-FIX-v6] 锁屏/后台时自动开启画中画接管，以取得 iOS 认可的持续后台媒体运行。
+    /// 与手动按钮共用启动路径，但不要求用户预先点按；失败时保持静音保活作为兜底。
+    @discardableResult
+    func startForBackground() -> Bool {
+        guard enabled, hasVideo, !userStopped, let controller,
+              AVPictureInPictureController.isPictureInPictureSupported() else { return false }
+        do {
+            try PlaybackAudioSession.shared.acquire(audioSessionToken, owner: .pictureInPicture)
+        } catch {
+            try? PlaybackAudioSession.shared.release(audioSessionToken)
+            return false
+        }
+        guard controller.isPictureInPicturePossible else {
+            // 归还给静音保活，避免占用媒体会话却不播放。
+            try? PlaybackAudioSession.shared.release(audioSessionToken)
+            return false
+        }
+        backgroundRequested = true
+        paused = false
+        onPlaybackChanged?(true)
+        controller.invalidatePlaybackState()
+        recordState("后台自动接管")
+        tryStart()
+        return starting || isActive
+    }
+
     private func tryStart() {
         // 请求标记仅由手动按钮设置，返回前台或关闭时清除。
         guard enabled, backgroundRequested,

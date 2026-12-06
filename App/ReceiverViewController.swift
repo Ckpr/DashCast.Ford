@@ -27,6 +27,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var videoCount: UInt64 = 0
     private var healthTimer: DispatchSourceTimer?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    // [LOCK-FIX-v6] 意外断开后的自动重连：退避重试，用户主动停止或进程退前台时取消。
+    private var reconnectWork: DispatchWorkItem?
+    private var reconnectAttempt = 0
+    private var reconnectGeneration = UUID()
+    private let reconnectMaxAttempts = 6
     private var inlineConstraints: [NSLayoutConstraint] = []
     private let placeholderQueue = DispatchQueue(label: "TDSCarKit.placeholder", qos: .userInitiated)
     private var placeholderFrame: CMSampleBuffer?
@@ -204,6 +209,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             if state == .disconnected { self.stopCarPlayAfterInstrumentDisconnect(wasConnected: wasConnected) }
             if state == .connected, !wasConnected, self.settings.autoStartCarPlay, !self.running {
                 self.log("仪表连接成功，按设置自动开启 CarPlay。")
+                self.resetReconnectBudget()
                 self.startCarPlay()
             }
         }
@@ -341,10 +347,12 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         loadViewIfNeeded()
     }
     func automationStartCarPlay() throws {
+        resetReconnectBudget()
         try requestCarPlayStart()
     }
     func automationStopCarPlay() {
         carPlayStageMessage = ""
+        resetReconnectBudget()
         stopCarPlay(reason: "快捷指令停止 CarPlay")
     }
     func automationConnectInstrument() throws {
@@ -358,8 +366,12 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     @objc private func toggleCarPlay() {
         if running {
             carPlayStageMessage = ""
+            resetReconnectBudget()
             stopCarPlay(reason: "用户停止 CarPlay")
-        } else { startCarPlay() }
+        } else {
+            resetReconnectBudget()
+            startCarPlay()
+        }
     }
     private func startCarPlay() {
         loadIdentityIfNeeded()
@@ -599,6 +611,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private func stopCarPlayAfterInstrumentDisconnect(wasConnected: Bool) {
         guard wasConnected, settings.autoStopCarPlayOnDisconnect, running else { return }
         stopCarPlay(reason: "仪表已断开，按设置自动停止 CarPlay")
+        // [LOCK-FIX-v6] 仪表断连常被系统后台挂起触发，自动重连以自愈偶发掉线。
+        if settings.allowsBackgroundConnection { scheduleReconnect(reason: "仪表连接断开") }
     }
     private func beginInstrumentDiscovery(_ value: InstrumentSettings, request: UUID) {
         discoveringInstrument = true; discoveryFinished = false; tryingDiscoveredEndpoint = false
@@ -704,6 +718,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         guard running && (settings.allowsBackgroundConnection || pictureInPicture.isActive || pictureInPicture.isStarting) else { return }
         silentKeepAlive.resumeIfNeeded(reason: "离开前台")
         RuntimeDiagnostics.shared.record("准备离开前台 app=\(UIApplication.shared.applicationState.rawValue)，允许后台连接=\(settings.allowsBackgroundConnection)")
+        // [LOCK-FIX-v6] 锁屏前主动让画中画接管：这是 iOS 认可的持续后台媒体运行方式，
+        // 比有限后台任务可靠得多。失败则继续用静音保活，不阻断投屏。
+        if !pictureInPicture.isActive, !pictureInPicture.isStarting {
+            let started = pictureInPicture.startForBackground()
+            log(started ? "[LOCK-FIX-v6] 已请求画中画接管后台播放，锁屏后更不容易掉线。"
+                        : "[LOCK-FIX-v6] 画中画此刻不可用，继续用静音音频保活。")
+        }
         if pictureInPicture.isActive { endBackgroundTask(); return }
         guard backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "CarPlayTransition") { [weak self] in
@@ -721,27 +742,75 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     @objc private func enteredBackground() {
         recordHealth(); guard running else { return }
         if settings.allowsBackgroundConnection || pictureInPicture.isActive || pictureInPicture.isStarting {
-            // 后台不自动开启 PiP；已经手动开启的会话继续使用真实视频。
-            prepareForBackground(); log("进入后台，保留 CarPlay 与仪表连接；持续运行受 iOS 限制。")
+            // [LOCK-FIX-v6] 后台再次尝试抢占画中画（前台那次可能因视频尚未就绪而失败）。
+            if !pictureInPicture.isActive, !pictureInPicture.isStarting { pictureInPicture.startForBackground() }
+            prepareForBackground(); log("进入后台，保留 CarPlay 与仪表连接；已请求画中画接管以延长后台运行。")
         } else { stopCarPlay(reason: "未开启后台保持连接") }
     }
     @objc private func becameActive() {
         if !settings.passwordIsKnown, let restored = try? InstrumentSettings.load() { settings = restored }
         loadIdentityIfNeeded()
         endBackgroundTask(); pictureInPicture.resumeInForeground()
+        // [LOCK-FIX-v6] 回到前台：若后台留有排队的重连且当前已断开，立即恢复，
+        // 免去用户手动再点一次；否则仅撤销旧定时器。
+        let hadPendingReconnect = reconnectWork != nil && !running
+        cancelReconnect()
         if running { silentKeepAlive.resumeIfNeeded(reason: "返回前台") }
         if running {
             video.resumeRendering()
             receiver.requestKeyframe()
+        } else if hadPendingReconnect, settings.canConnect {
+            log("[LOCK-FIX-v6] 返回前台，立即恢复上次意外断开的 CarPlay。")
+            if instrumentState == .disconnected { joinAndConnect(settings) }
+            startCarPlay()
         }
         refreshButtons(); recordHealth()
     }
-    /// 会话断开后保持停止状态，由用户手动重新开启。
+    /// [LOCK-FIX-v6] 意外断开后自动重连；仅在"曾经正常运行过"且用户仍希望在后台保持时启用。
+    /// 用 generation 隔离每次会话，避免用户手动停止/重启后旧的重连定时器误触发。
+    private func scheduleReconnect(reason: String) {
+        guard settings.allowsBackgroundConnection, reconnectAttempt < reconnectMaxAttempts else {
+            if reconnectAttempt >= reconnectMaxAttempts { log("自动重连已达上限（\(reconnectMaxAttempts) 次），停止重试；请手动开启 CarPlay。") }
+            return
+        }
+        cancelReconnect()
+        reconnectAttempt += 1
+        let attempt = reconnectAttempt
+        let generation = reconnectGeneration
+        // 指数退避：2、4、8、16、30、30 秒，避免后台频繁唤醒耗电。
+        let delay = min(2.0 * pow(2.0, Double(attempt - 1)), 30.0)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.reconnectGeneration == generation, self.reconnectWork != nil else { return }
+            guard !self.running, self.settings.allowsBackgroundConnection else { return }
+            self.log("[LOCK-FIX-v6] 自动重连第 \(attempt) 次（原因：\(reason)）。")
+            // 掉线时仪表通道往往先断（后台挂起所致），需先把仪表连回来，
+            // 否则只重开 CarPlay 会话仍无画面输出。
+            if self.instrumentState == .disconnected, self.settings.canConnect {
+                self.joinAndConnect(self.settings)
+            }
+            if !self.running { self.startCarPlay() }
+        }
+        reconnectWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+    private func cancelReconnect() {
+        reconnectWork?.cancel(); reconnectWork = nil
+    }
+    private func resetReconnectBudget() {
+        reconnectGeneration = UUID(); reconnectAttempt = 0; cancelReconnect()
+    }
+    /// 会话断开后的处理：先停，若能后台重连则自动重试，否则提示手动。
     private func sessionFailed(_ reason: String) {
         (identity as? RemoteMFiIdentity)?.clearCache()
         carPlayStageMessage = "CarPlay 会话已断开：\(reason)"
+        let wasRunning = running
         stopCarPlay(reason: reason)
-        log("会话已断开，请手动点击开启 CarPlay；返回前台不会自动重启。")
+        if wasRunning, settings.allowsBackgroundConnection {
+            log("会话已断开，将在后台自动重连；也可手动点击开启 CarPlay。")
+            scheduleReconnect(reason: "CarPlay 会话断开：\(reason)")
+        } else {
+            log("会话已断开，请手动点击开启 CarPlay。")
+        }
     }
     private func recordHealth() {
         guard running else { return }
